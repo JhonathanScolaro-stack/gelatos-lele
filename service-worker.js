@@ -1,4 +1,4 @@
-const CACHE = 'gelatos-lele-company-v81-mobile';
+const CACHE = 'gelatos-lele-company-v82-mobile';
 const ASSETS = [
   './',
   './index.html',
@@ -15,7 +15,7 @@ const ASSETS = [
   './styles-v61.css?v=61',
   './styles-v67.css?v=75',
   './styles-v68.css?v=78',
-  './styles-v80.css?v=81',
+  './styles-v80.css?v=82',
   './business-core.js?v=62',
   './business-date.js?v=80',
   './cloud-config.js?v=62',
@@ -31,7 +31,7 @@ const ASSETS = [
   './customer-v60.css?v=60',
   './customer-v67.css?v=68',
   './customer-v68.css?v=70',
-  './customer-v80.css?v=81',
+  './customer-v80.css?v=82',
   './cloud-sync.js?v=62',
   './customer.js?v=80'
 ];

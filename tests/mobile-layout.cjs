@@ -33,13 +33,13 @@ const mock=(session=true,cat=catalog)=>'window.GelatosCloud={hasSession:()=>'+se
   await page.locator('[data-action="edit-ready"]').first().evaluate(e=>e.click());
   const fontStyles=await page.locator('#readyEditForm textarea,#readyEditForm input:not([type=hidden]),#readyEditForm button.primary,#readyEditForm button.outline').evaluateAll(nodes=>nodes.map(el=>({tag:el.tagName,name:el.name||el.textContent,px:getComputedStyle(el).fontSize,weight:getComputedStyle(el).fontWeight})));
   assert(fontStyles.some(x=>x.name==='adjustmentReason'));
-  for(const x of fontStyles){assert.equal(x.px,'15px',JSON.stringify({width,...x}));assert.equal(x.weight,x.tag==='BUTTON'?'850':'400',JSON.stringify({width,...x}));}
+  for(const x of fontStyles){assert.equal(x.px,'14px',JSON.stringify({width,...x}));assert.equal(x.weight,x.tag==='BUTTON'?'850':'400',JSON.stringify({width,...x}));}
   await page.locator('#readyEditForm textarea').fill('Para dar baixa');
   if(screenshots&&width===390)await page.screenshot({path:'/tmp/gelatos-ready-font.png',fullPage:true});
   await page.goto(url+'/customer.html');await page.locator('.fulfillment-picker').waitFor({timeout:5000});
   await page.locator('[data-action=toggle-category]').filter({hasText:'gourmet'}).click();await page.locator('[data-action=choose-product][data-product=r1]').click();await page.locator('[data-change="r1:1"]').click();
   const customerFontStyles=await page.locator('input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea,button.primary,button.outline,.mobile-cart button').evaluateAll(nodes=>nodes.filter(el=>el.getClientRects().length).map(el=>({tag:el.tagName,px:getComputedStyle(el).fontSize,weight:getComputedStyle(el).fontWeight})));
-  for(const x of customerFontStyles){assert.equal(x.px,'15px',JSON.stringify({width,...x}));assert.equal(x.weight,x.tag==='BUTTON'?'850':'400',JSON.stringify({width,...x}));}
+  for(const x of customerFontStyles){assert.equal(x.px,'14px',JSON.stringify({width,...x}));assert.equal(x.weight,x.tag==='BUTTON'?'850':'400',JSON.stringify({width,...x}));}
   let overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);
   reports.push({width,route:'customer:cart',overflow});if(overflow)failures.push({width,route:'customer:cart'});
   if(screenshots&&width===390)await page.screenshot({path:'/tmp/gelatos-customer.png'});

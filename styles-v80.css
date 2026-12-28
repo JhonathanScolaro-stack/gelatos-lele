@@ -32,7 +32,7 @@
   .dashboard-grid .metric small,.dashboard-grid .metric span { overflow-wrap:anywhere; }
   .dashboard-grid .metric em { display:none; }
   .form-field, label, .form-grid > *, .list-main > *, .details-body > *, .section-line > * { min-width:0; max-width:100%; }
-  .form-field input,.form-field select,.form-field textarea,input:not([type=checkbox]):not([type=radio]),select,textarea { font-size:15px; min-width:0; max-width:100%; }
+  .form-field input,.form-field select,.form-field textarea,input:not([type=checkbox]):not([type=radio]),select,textarea { font-size:14px; min-width:0; max-width:100%; }
   button.primary,button.secondary,button.outline,.details-actions button,.nav-children button,.in-app-back { min-height:44px; }
   .details-actions { display:flex; flex-wrap:wrap; align-items:stretch; }
   .details-actions button { flex:1 1 132px; white-space:normal; min-width:0; }
@@ -56,12 +56,12 @@
   .screen-home .welcome + .section-title { margin-top:14px; }
 }
 
-/* v81: valores em texto regular; botões de ação em negrito. Ícones mantêm seus próprios tamanhos. */
+/* v82: valores em texto regular; botões de ação em negrito. Ícones mantêm seus próprios tamanhos. */
 .form-field input:not([type=checkbox]):not([type=radio]):not([type=hidden]),
 .form-field select,.form-field textarea,
 input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea {
-  font-size:15px; font-weight:400;
+  font-size:14px; font-weight:400;
 }
 button.primary,button.secondary,button.outline,button.text-button {
-  font-size:15px; font-weight:850;
+  font-size:14px; font-weight:850;
 }
