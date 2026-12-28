@@ -439,6 +439,8 @@
     info: null,
     orderLines: [{ productId: '', quantity: 1, discountPerUnit: 0 }],
     orderDraft: null,
+    orderSelectionMode: false,
+    selectedOrderIds: new Set(),
     purchaseDraft: null,
     resaleLines: [{ productId: '', quantity: 1, saleUnitPrice: '' }],
     resaleDraft: null,
@@ -964,6 +966,7 @@
   function backRouteForScreen(screen = state.screen) {
     const parents = {
       'order-edit': 'orders:history',
+      'orders-summary': 'orders:history',
       'supply-edit': 'stock:ingredient',
       'ready-edit': 'stock:ready',
       'stock-ready-manual': 'stock:ready',
@@ -1118,7 +1121,7 @@
   }
   function screen() {
     if (state.screen === 'home') return homeScreen();
-    if (state.screen === 'orders-new' || state.screen === 'orders-history' || state.screen === 'orders-calendar') return ordersScreen();
+    if (state.screen === 'orders-new' || state.screen === 'orders-history' || state.screen === 'orders-calendar' || state.screen === 'orders-summary') return ordersScreen();
     if (state.screen === 'order-edit') return orderEditScreen();
     if (state.screen === 'stock-purchase' || state.screen === 'stock-ingredient' || state.screen === 'stock-supply' || state.screen === 'stock-ready') return stockScreen();
     if (state.screen === 'stock-ready-manual') return manualReadyScreen();
@@ -1510,13 +1513,61 @@
       '<section class="panel schedule-panel"><div class="schedule-toolbar"><button type="button" class="outline" data-action="shift-schedule-month" data-offset="-1" aria-label="Mês anterior">←</button><h2>' + esc(label.charAt(0).toUpperCase() + label.slice(1)) + '</h2><button type="button" class="outline" data-action="shift-schedule-month" data-offset="1" aria-label="Próximo mês">→</button></div><button type="button" class="text-button schedule-today" data-action="schedule-today">Ir para hoje</button><div class="schedule-weekdays"><span>Seg</span><span>Ter</span><span>Qua</span><span>Qui</span><span>Sex</span><span>Sáb</span><span>Dom</span></div><div class="schedule-calendar">' + leading + cells + '</div></section>' +
       '<section class="schedule-day-orders"><div class="section-line"><div><h2>' + esc(selectedLabel.charAt(0).toUpperCase() + selectedLabel.slice(1)) + '</h2><p>' + (selectedOrders.length ? selectedOrders.length + (selectedOrders.length === 1 ? ' encomenda programada.' : ' encomendas programadas.') : 'Sem entregas ou retiradas programadas.') + '</p></div></div><div class="list">' + list + '</div></section></section>';
   }
+  const unitsText = value => new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3 }).format(qty(value));
+  function orderFlavorLines(order) {
+    return (order.items || []).map(line => ({
+      productId: String(line.productId || ''),
+      name: String(line.productName || recipeById()[line.productId]?.name || 'Sabor não informado').trim(),
+      quantity: Math.max(0, qty(line.quantity)),
+      pending: ['cancelled', 'expired'].includes(order.status) ? 0 : linePendingQuantity(order, line)
+    })).filter(line => line.quantity > 0);
+  }
+  function summarizeFlavors(lineGroups) {
+    const flavors = new Map();
+    for (const lines of lineGroups) for (const line of lines) {
+      const key = line.productId ? 'id:' + line.productId : 'name:' + line.name.normalize('NFC').toLocaleLowerCase('pt-BR');
+      const item = flavors.get(key) || { name: recipeById()[line.productId]?.name || line.name, quantity: 0, pending: 0 };
+      item.quantity = qty(item.quantity + line.quantity);
+      item.pending = qty(item.pending + line.pending);
+      flavors.set(key, item);
+    }
+    return [...flavors.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  }
+  function historyOrders() {
+    const tag = String(state.orderTagFilter || '');
+    return data.orders.filter(order => !order.archived && order.source !== 'revenda' && (!tag || (order.tags || []).includes(tag))).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  }
+  function selectableOrder(order) {
+    return !['cancelled','expired'].includes(order.status);
+  }
+  function selectedHistoryOrders() {
+    const visible = historyOrders().filter(selectableOrder);
+    const valid = new Set(visible.map(order => String(order.id)));
+    for (const id of state.selectedOrderIds) if (!valid.has(id)) state.selectedOrderIds.delete(id);
+    return visible.filter(order => state.selectedOrderIds.has(String(order.id)));
+  }
+  function selectedOrderSummaryScreen() {
+    const orders = selectedHistoryOrders();
+    const rows = summarizeFlavors(orders.map(orderFlavorLines));
+    const total = qty(rows.reduce((sum, row) => sum + row.quantity, 0));
+    const pending = qty(rows.reduce((sum, row) => sum + row.pending, 0));
+    return '<section class="screen active">' + heading('Controle de pedidos', 'Resumo de produção', 'Quantidade total de cada sabor nos pedidos selecionados.') +
+      (orders.length ? '<section class="panel production-selection-summary"><div class="production-summary-metrics"><div><span>Pedidos</span><strong>' + orders.length + '</strong></div><div><span>Geladinhos pedidos</span><strong>' + unitsText(total) + '</strong></div><div><span>A produzir</span><strong>' + unitsText(pending) + '</strong></div></div><p class="form-note">A coluna “A produzir” considera somente o saldo pendente, sem contar novamente o que já foi reservado.</p><table class="production-summary-table"><thead><tr><th scope="col">Sabor</th><th scope="col">Pedido</th><th scope="col">A produzir</th></tr></thead><tbody>' + rows.map(row => '<tr><th scope="row">' + esc(row.name) + '</th><td>' + unitsText(row.quantity) + '</td><td>' + unitsText(row.pending) + '</td></tr>').join('') + '</tbody><tfoot><tr><th scope="row">Total</th><td>' + unitsText(total) + '</td><td>' + unitsText(pending) + '</td></tr></tfoot></table></section><section class="panel"><h2>Pedidos selecionados</h2><ul class="compact-list">' + orders.map(order => '<li><b>' + esc(order.customer) + '</b><span>' + brDate(order.orderKind === 'scheduled' ? order.scheduledFor || order.dueDate : order.date) + ' · ' + unitsText(orderFlavorLines(order).reduce((sum, line) => sum + line.quantity, 0)) + ' un.</span></li>').join('') + '</ul></section>' : empty('Nenhum pedido selecionado. Volte à lista e marque os pedidos que deseja consolidar.')) +
+      '<button type="button" class="outline full" data-route="orders:history">Voltar aos pedidos</button></section>';
+  }
   function ordersScreen() {
     if (state.screen === 'orders-calendar') return orderCalendarScreen();
+    if (state.screen === 'orders-summary') return selectedOrderSummaryScreen();
     if (state.screen === 'orders-history') {
       const tags = Array.from(new Set(data.orders.flatMap(order => Array.isArray(order.tags) ? order.tags : []))).sort((a, b) => a.localeCompare(b, 'pt-BR'));
       const selectedTag = String(state.orderTagFilter || '');
-      const cards = data.orders.filter(order => !order.archived && order.source !== 'revenda' && (!selectedTag || (order.tags || []).includes(selectedTag))).slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).map(orderCard).join('') || empty(selectedTag ? 'Nenhum pedido encontrado com esta tag.' : 'Nenhum pedido criado ainda.');
-      return '<section class="screen active">' + heading('Controle de pedidos', 'Pedidos realizados', 'Acompanhe encomendas, produção, reservas, pagamento e separação. Use tags para separar regiões, rotas ou prioridades.') + '<section class="panel compact-filter"><label>Filtrar por tag<select data-order-tag-filter><option value="">Todas as tags</option>' + tags.map(tag => '<option value="' + esc(tag) + '"' + (tag === selectedTag ? ' selected' : '') + '>' + esc(tag) + '</option>').join('') + '</select></label></section><div class="list">' + cards + '</div></section>';
+      const orders = historyOrders();
+      const selected = selectedHistoryOrders();
+      const cards = orders.map(order => state.orderSelectionMode && selectableOrder(order) ?
+        '<div class="order-select-card"><label class="order-select-check"><input type="checkbox" data-select-order="' + esc(order.id) + '"' + (state.selectedOrderIds.has(String(order.id)) ? ' checked' : '') + ' aria-label="Selecionar pedido de ' + esc(order.customer) + '"><span class="sr-only">Selecionar pedido</span></label>' + orderCard(order) + '</div>' : orderCard(order)).join('') || empty(selectedTag ? 'Nenhum pedido encontrado com esta tag.' : 'Nenhum pedido criado ainda.');
+      const tools = '<div class="order-history-actions"><button type="button" class="outline" data-action="toggle-order-selection" aria-pressed="' + state.orderSelectionMode + '">' + (state.orderSelectionMode ? 'Sair da seleção' : 'Selecionar pedidos') + '</button><button type="button" class="primary" data-action="new-order-from-history"><span aria-hidden="true">+</span> Novo pedido</button></div>';
+      const selection = state.orderSelectionMode ? '<section class="panel order-selection-toolbar"><div class="order-selection-controls"><span aria-live="polite"><b>' + selected.length + '</b> selecionado(s)</span><button type="button" class="text-button" data-action="select-visible-orders">' + (selected.length && selected.length === orders.filter(selectableOrder).length ? 'Desmarcar todos' : 'Selecionar todos') + '</button></div><button type="button" class="primary full" data-action="view-order-summary"' + (selected.length ? '' : ' disabled') + '>Visualizar produção</button></section>' : '';
+      return '<section class="screen active">' + heading('Controle de pedidos', 'Pedidos realizados', 'Acompanhe encomendas, produção, reservas, pagamento e separação. Use tags para separar regiões, rotas ou prioridades.') + tools + '<section class="panel compact-filter"><label>Filtrar por tag<select data-order-tag-filter><option value="">Todas as tags</option>' + tags.map(tag => '<option value="' + esc(tag) + '"' + (tag === selectedTag ? ' selected' : '') + '>' + esc(tag) + '</option>').join('') + '</select></label></section>' + selection + '<div class="list">' + cards + '</div></section>';
     }
     const draft = { customer: '', phone: '', tags: '', payment: 'Pix', date: today(), dueDate: today(), orderKind: 'ready', scheduledFor: scheduledMinDate(), deliveryMode: defaultOrderDeliveryMode(), zoneId: '', address: '', ...(state.orderDraft || {}) };
     const tagOptions = (data.orderTags || []).filter(tag => tag.active !== false).map(tag => '<option value="' + esc(tag.name) + '"></option>').join('');
@@ -2004,7 +2055,8 @@
     if (kind === 'orders') rows = data.orders.map(order => {
       const location = orderDestination(order);
       const tags = Array.isArray(order.tags) ? order.tags : [];
-      return { date: day(order.date), name: order.source === 'revenda' ? 'Revenda · ' + order.customer : order.customer, items: order.items.map(line => line.productName).join(', '), payment: order.paymentMethod, status: orderStatus(order), location, address: String(order.address || '').trim(), tags, value: n(order.total), search: order.customer + ' ' + (order.source === 'revenda' ? 'revenda revendedora' : 'pedido cliente') + ' ' + location + ' ' + String(order.address || '') + ' ' + tags.join(' ') + ' ' + order.items.map(line => line.productName).join(' ') };
+      const lines = orderFlavorLines(order);
+      return { orderId: String(order.id), lines, quantity: qty(lines.reduce((sum, line) => sum + line.quantity, 0)), date: day(order.date), name: order.source === 'revenda' ? 'Revenda · ' + order.customer : order.customer, items: lines.map(line => unitsText(line.quantity) + ' × ' + line.name).join(' · '), payment: order.paymentMethod, status: orderStatus(order), location, address: String(order.address || '').trim(), tags, value: n(order.total), search: order.customer + ' ' + (order.source === 'revenda' ? 'revenda revendedora' : 'pedido cliente') + ' ' + location + ' ' + String(order.address || '') + ' ' + tags.join(' ') + ' ' + order.items.map(line => line.productName).join(' ') };
     });
     if (kind === 'finance') {
       const opening = openingFinancial();
@@ -2043,10 +2095,10 @@
     const rows = reportRows(kind);
     let totalText = '', headings = [];
     if (kind === 'orders') {
-      totalText = 'Pedidos: <b>' + rows.length + '</b> · valor: <b>' + money(rows.reduce((sum, row) => sum + row.value, 0)) + '</b> · recebidos: <b>' + money(rows.filter(row => row.status === 'pago').reduce((sum, row) => sum + row.value, 0)) + '</b>';
+      totalText = 'Pedidos: <b>' + rows.length + '</b> · unidades: <b>' + unitsText(rows.reduce((sum, row) => sum + row.quantity, 0)) + '</b> · valor: <b>' + money(rows.reduce((sum, row) => sum + row.value, 0)) + '</b> · recebidos: <b>' + money(rows.filter(row => row.status === 'pago').reduce((sum, row) => sum + row.value, 0)) + '</b>';
       const destinations = Object.entries(rows.reduce((all, row) => { all[row.location] = (all[row.location] || 0) + 1; return all; }, {})).sort((a, b) => b[1] - a[1]).slice(0, 3);
       if (destinations.length) totalText += '<br><span class="report-destinations">Mais pedidos por local: <b>' + destinations.map(item => esc(item[0]) + ' (' + item[1] + ')').join(' · ') + '</b></span>';
-      headings = ['Data', 'Cliente', 'Itens', 'Entrega / retirada', 'Pagamento', 'Situação', 'Valor'];
+      headings = ['Data', 'Cliente', 'Itens', 'Quantidade total', 'Entrega / retirada', 'Pagamento', 'Situação', 'Valor'];
     } else if (kind === 'finance') {
       const inValue = rows.filter(row => row.value > 0).reduce((sum, row) => sum + row.value, 0);
       const outValue = rows.filter(row => row.value < 0).reduce((sum, row) => sum + Math.abs(row.value), 0);
@@ -4013,22 +4065,32 @@
   }
   function exportXlsx() {
     const kind = state.screen.replace('reports-', '');
-    const rows = state.exportRows || [];
+    const rows = reportRows(kind);
     const contentRows = rows.map(row => kind === 'orders'
-      ? [brDate(row.date), row.name, row.items, row.location, row.payment, row.status, row.value]
+      ? [brDate(row.date), row.name, row.items, row.quantity, row.location, row.payment, row.status, row.value]
       : kind === 'finance'
         ? [brDate(row.date), row.name, row.type, row.payment, row.value]
         : kind === 'production'
           ? [row.name, row.quantity, row.batches, row.value, (row.flavors || []).join(' · ')]
         : [brDate(row.date), row.name, row.type, (row.quantity >= 0 ? '+ ' : '− ') + Math.abs(row.quantity) + ' ' + row.unit, row.value]);
-    const all = [state.exportHeadings || [], ...contentRows];
-    const cells = all.map((row, rowIndex) => '<row r="' + (rowIndex + 1) + '">' + row.map((value, column) => '<c r="' + String.fromCharCode(65 + column) + (rowIndex + 1) + '" t="' + (typeof value === 'number' ? 'n' : 'inlineStr') + '">' + (typeof value === 'number' ? '<v>' + value + '</v>' : '<is><t>' + xmlText(value) + '</t></is>') + '</c>').join('') + '</row>').join('');
-    const sheet = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' + cells + '</sheetData></worksheet>';
-    const types = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>';
-    const rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>';
-    const workbook = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Relatório" sheetId="1" r:id="rId1"/></sheets></workbook>';
-    const workbookRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>';
-    downloadBlob(zip([{ name: '[Content_Types].xml', body: types }, { name: '_rels/.rels', body: rels }, { name: 'xl/workbook.xml', body: workbook }, { name: 'xl/_rels/workbook.xml.rels', body: workbookRels }, { name: 'xl/worksheets/sheet1.xml', body: sheet }]), 'relatorio-gelatos-lele-' + kind + '-' + today() + '.xlsx');
+    const sheets = [{ name: kind === 'orders' ? 'Pedidos' : 'Relatório', rows: [state.exportHeadings || [], ...contentRows] }];
+    if (kind === 'orders') {
+      const lines = rows.flatMap(row => row.lines.map(line => [row.orderId, brDate(row.date), row.name, row.status, line.name, line.quantity, line.pending]));
+      const totals = summarizeFlavors(rows.map(row => row.lines));
+      sheets.push({ name: 'Itens por pedido', rows: [['Pedido (ID)', 'Data', 'Cliente', 'Situação', 'Sabor', 'Quantidade', 'A produzir'], ...lines] });
+      sheets.push({ name: 'Totais por sabor', rows: [['Sabor', 'Quantidade dos pedidos filtrados', 'A produzir'], ...totals.map(row => [row.name, row.quantity, row.pending]), ['TOTAL', qty(totals.reduce((sum, row) => sum + row.quantity, 0)), qty(totals.reduce((sum, row) => sum + row.pending, 0))]] });
+    }
+    const header = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+    const sheetXml = rows => {
+      const cells = rows.map((row, rowIndex) => '<row r="' + (rowIndex + 1) + '">' + row.map((value, column) => '<c r="' + String.fromCharCode(65 + column) + (rowIndex + 1) + '" t="' + (typeof value === 'number' ? 'n' : 'inlineStr') + '">' + (typeof value === 'number' ? '<v>' + value + '</v>' : '<is><t>' + xmlText(value) + '</t></is>') + '</c>').join('') + '</row>').join('');
+      const widths = (rows[0] || []).map((_, col) => Math.min(68, Math.max(13, ...rows.slice(0, 500).map(row => String(row[col] ?? '').length + 2))));
+      return header + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>' + widths.map((width, index) => '<col min="' + (index + 1) + '" max="' + (index + 1) + '" width="' + width + '" customWidth="1"/>').join('') + '</cols><sheetData>' + cells + '</sheetData></worksheet>';
+    };
+    const types = header + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' + sheets.map((_, i) => '<Override PartName="/xl/worksheets/sheet' + (i+1) + '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('') + '</Types>';
+    const rels = header + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>';
+    const workbook = header + '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' + sheets.map((sheet, i) => '<sheet name="' + xmlText(sheet.name) + '" sheetId="' + (i+1) + '" r:id="rId' + (i+1) + '"/>').join('') + '</sheets></workbook>';
+    const workbookRels = header + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + sheets.map((_, i) => '<Relationship Id="rId' + (i+1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + (i+1) + '.xml"/>').join('') + '</Relationships>';
+    downloadBlob(zip([{ name: '[Content_Types].xml', body: types }, { name: '_rels/.rels', body: rels }, { name: 'xl/workbook.xml', body: workbook }, { name: 'xl/_rels/workbook.xml.rels', body: workbookRels }, ...sheets.map((sheet, i) => ({ name: 'xl/worksheets/sheet' + (i+1) + '.xml', body: sheetXml(sheet.rows) }))]), 'relatorio-gelatos-lele-' + kind + '-' + today() + '.xlsx');
     toast('Relatório Excel baixado.');
   }
   function base64UrlToBytes(value) {
@@ -4264,6 +4326,24 @@
     }
     if (action === 'toggle-report-filters') { state.reportFiltersOpen = !state.reportFiltersOpen; const fields = $('#reportFilterFields'); if (fields) fields.hidden = !state.reportFiltersOpen; actionNode.setAttribute('aria-expanded', String(state.reportFiltersOpen)); return; }
     if (action === 'clear-filter') { state.reportFilter = { start: '', end: '', min: '', max: '', query: '', payment: '', status: '', location: '', tag: '' }; render(); return; }
+    if (action === 'new-order-from-history') {
+      state.orderSelectionMode = false; state.selectedOrderIds.clear();
+      state.orderDraft = null; state.orderLines = [{ productId: '', quantity: 1, discountPerUnit: 0 }];
+      navigate('orders:new'); return;
+    }
+    if (action === 'toggle-order-selection') {
+      state.orderSelectionMode = !state.orderSelectionMode; state.selectedOrderIds.clear(); render(); return;
+    }
+    if (action === 'select-visible-orders') {
+      const orders = historyOrders().filter(selectableOrder);
+      const allSelected = orders.length && selectedHistoryOrders().length === orders.length;
+      state.selectedOrderIds = new Set(allSelected ? [] : orders.map(order => String(order.id)));
+      render(); return;
+    }
+    if (action === 'view-order-summary') {
+      if (selectedHistoryOrders().length) navigate('orders:summary');
+      return;
+    }
     if (action === 'export-xlsx') { exportXlsx(); return; }
     if (action === 'optimize-catalog-images') { optimizeCatalogImages(); return; }
     if (action === 'migrate-catalog-media') { migrateCatalogMedia(); return; }
@@ -4366,7 +4446,12 @@
       if (order?.items[n(index)]) { order.items[n(index)].picked = target.checked; save(); }
       return;
     }
-    if (target.matches('[data-order-tag-filter]')) { state.orderTagFilter = target.value; render(); return; }
+    if (target.matches('[data-select-order]')) {
+      const id = target.dataset.selectOrder;
+      if (target.checked) state.selectedOrderIds.add(id); else state.selectedOrderIds.delete(id);
+      render({ preserveScroll: true }); return;
+    }
+    if (target.matches('[data-order-tag-filter]')) { state.orderTagFilter = target.value; state.selectedOrderIds.clear(); render(); return; }
     if (target.matches('[data-filter]')) { state.reportFilter[target.dataset.filter] = target.value; render(); return; }
     if (target.id === 'productionRecipe') { state.productionRecipe = target.value; state.productionBatches = '1'; render(); return; }
     if (target.id === 'productionBatches') { state.productionBatches = target.value; render(); return; }
