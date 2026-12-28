@@ -1,0 +1,11 @@
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const context=vm.createContext({window:{},Intl,Date});vm.runInContext(fs.readFileSync('business-core.js','utf8'),context);vm.runInContext(fs.readFileSync('business-date.js','utf8'),context);
+const c=context.window.GelatosCore,d=context.window.GelatosDate;
+assert.equal(c.convertQuantity(500,'g','kg'),0.5);
+assert.throws(()=>c.convertQuantity(5,'caixa','kg'),/incompatíveis/);
+const stock=c.receivePurchase({quantity:10,averageUnitCost:2},{quantity:10,totalPaid:40,date:'2026-12-28'});assert.equal(stock.quantity,20);assert.equal(stock.averageUnitCost,3);
+const calc=c.validateOrder([{productId:'x',quantity:2,saleUnitPrice:6,discountPerUnit:1}],{x:{name:'Chocolate',quantity:3,unitCost:2}});assert.equal(calc.revenue,10);assert.equal(calc.cost,4);assert.equal(calc.profit,6);
+assert.throws(()=>c.validateOrder([{productId:'x',quantity:4,saleUnitPrice:6}],{x:{name:'Chocolate',quantity:3,unitCost:2}}),/Estoque insuficiente/);
+const fin=c.financialSummary([{status:'paid',total:100,cost:30,paymentFee:2,deliveryCost:5,paymentMethod:'Pix'},{status:'reserved',total:1000}], [{total:7,paymentMethod:'Pix'},{total:20,category:'purchase',paymentMethod:'Pix'},{total:99,voided:true}]);assert.equal(fin.revenue,100);assert.equal(fin.profit,56);
+assert.equal(d.dateKey(new Date('2026-12-29T01:00:00Z')),'2026-12-28');assert.equal(d.hourMinute(new Date('2026-12-29T01:00:00Z')),'22:00');assert.equal(d.addDays('2026-12-30',2),'2027-01-01');assert.equal(d.valid('2027-02-30'),false);assert.equal(d.valid('2028-02-29'),true);
+console.log('15 asserções de estoque, finanças, conversão, desconto e datas passaram.');

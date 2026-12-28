@@ -14,7 +14,8 @@
   const $ = (selector, root = document) => root.querySelector(selector);
   const control = (form, name) => form.elements.namedItem(name);
   const moneyFormat = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
-  const today = () => new Date().toISOString().slice(0, 10);
+  const businessDate = window.GelatosDate;
+  const today = () => businessDate.dateKey();
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
   const n = value => {
     if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
@@ -71,7 +72,7 @@
     return Number.isNaN(instant.getTime()) ? '—' : instant.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
   };
   const empty = text => '<p class="list-empty">' + esc(text) + '</p>';
-  const day = value => String(value || '').slice(0, 10);
+  const day = value => { const text = String(value || ''); if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text; const instant = new Date(text); return text && Number.isFinite(instant.getTime()) ? businessDate.dateKey(instant) : text.slice(0, 10); };
   const byId = (list, key = 'id') => Object.fromEntries(list.map(item => [String(item[key]), item]));
   // Fotos de sabores vão para o cardápio público. Reduzimos as novas fotos
   // antes de salvar para o link abrir rápido no celular, sem apagar fotos
@@ -463,7 +464,8 @@
     cloudAuthEmail: '',
     cloudAuthError: '',
     reportFilter: { start: '', end: '', min: '', max: '', query: '', payment: '', status: '', location: '', tag: '' },
-    reportRanking: ''
+    reportRanking: '',
+    reportFiltersOpen: false
   };
   // Cada endereço (Netlify, GitHub Pages etc.) possui seu próprio armazenamento do navegador.
   // Ao abrir o app em um endereço novo, encaminhe para a entrada em vez de exibir um painel vazio.
@@ -945,6 +947,7 @@
     else if (route.startsWith('reports:')) {
       const [, kind, preset] = route.split(':');
       state.screen = 'reports-' + kind;
+      state.reportFiltersOpen = false;
       state.reportRanking = preset === 'week' || preset === 'month' || preset === 'all' ? preset : '';
       state.reportFilter = preset ? reportPreset(preset) : { start: '', end: '', min: '', max: '', query: '', payment: '', status: '', location: '', tag: '' };
     } else if (route.startsWith('records:')) state.screen = 'records-' + route.split(':')[1];
@@ -1000,20 +1003,17 @@
   });
   function reportPreset(preset) {
     const filter = { start: '', end: '', min: '', max: '', query: '', payment: '', status: '', location: '' };
-    const now = new Date();
     if (preset === 'today') filter.start = filter.end = today();
     if (preset === 'week') {
-      const monday = new Date(now);
-      monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
-      filter.start = monday.toISOString().slice(0, 10);
+      filter.start = businessDate.weekStart();
       filter.end = today();
     }
     if (preset === 'month') {
-      filter.start = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-01';
+      filter.start = today().slice(0,7) + '-01';
       filter.end = today();
     }
     if (preset === 'year') {
-      filter.start = now.getFullYear() + '-01-01';
+      filter.start = today().slice(0,4) + '-01-01';
       filter.end = today();
     }
     return filter;
@@ -1059,7 +1059,7 @@
   }
   function navGroup(label, group, children, icon = 'records') {
     const open = state.menu === group;
-    return '<section class="nav-group ' + (open ? 'open' : '') + '"><button class="nav-heading" data-menu="' + group + '"><span class="nav-heading-label">' + appIcon(icon) + '<b>' + esc(label) + '</b></span><span class="nav-chevron">⌄</span></button><div class="nav-children">' + children.map(child => '<button data-route="' + child[1] + '">' + appIcon(child[2] || icon, 'nav-child-icon') + '<span>' + esc(child[0]) + '</span></button>').join('') + '</div></section>';
+    return '<section class="nav-group ' + (open ? 'open' : '') + '"><button class="nav-heading" data-menu="' + group + '" aria-expanded="' + open + '"><span class="nav-heading-label">' + appIcon(icon) + '<b>' + esc(label) + '</b></span><span class="nav-chevron">⌄</span></button><div class="nav-children">' + children.map(child => '<button data-route="' + child[1] + '">' + appIcon(child[2] || icon, 'nav-child-icon') + '<span>' + esc(child[0]) + '</span></button>').join('') + '</div></section>';
   }
   function developerSignature() {
     return '<div class="developer-credit" aria-label="Powered by Jhonathan Scolaro"><svg class="developer-mark" viewBox="0 0 34 28" aria-hidden="true" focusable="false"><defs><linearGradient id="developerBlue" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#1fa5e8"/><stop offset="1" stop-color="#2468d8"/></linearGradient><linearGradient id="developerViolet" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#7c58e7"/><stop offset="1" stop-color="#254fc8"/></linearGradient></defs><path fill="url(#developerBlue)" d="M15.8 2.5h5.2v13.1c0 6.4-4 10-10 10-4.7 0-8.3-2-10.2-5.6l4.8-2.8c.9 1.8 2.4 2.8 4.3 2.8 3.1 0 4.9-1.7 4.9-5.3z"/><path fill="url(#developerViolet)" d="M24.5 2.5c3.9 0 6.9 1.5 8.8 4.1l-4.1 3.1c-1.2-1.5-2.7-2.2-4.6-2.2-1.7 0-2.7.6-2.7 1.7 0 1 .8 1.5 3.8 2.2 5.4 1.3 8 3.6 8 7.6 0 4.5-3.7 7.1-9.1 7.1-4.3 0-7.7-1.7-9.8-4.7l4.3-3.1c1.4 1.8 3.2 2.8 5.5 2.8 2 0 3.1-.7 3.1-1.9 0-1.1-.8-1.6-4.1-2.4-5.2-1.2-7.7-3.5-7.7-7.4 0-4.2 3.5-6.9 8.7-6.9z"/></svg><span class="developer-credit-copy"><small>Powered by</small><b>Jhonathan Scolaro</b></span></div>';
@@ -1099,12 +1099,9 @@
     return '<button class="best-card" data-route="' + route + '"><small>' + esc(label) + '</small><div>' + (entries.length ? entries.map((item, index) => '<span><b>' + (index + 1) + '.</b> ' + esc(item.name) + '<em>' + item.quantity + ' un.</em></span>').join('') : '<span>Nenhuma venda paga ainda.</span>') + '</div></button>';
   }
   function homeScreen() {
-    const now = new Date();
-    const monday = new Date(now);
-    monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
-    const weekStart = monday.toISOString().slice(0, 10);
-    const currentMonth = date => new Date(date + 'T12:00:00').getMonth() === now.getMonth() && new Date(date + 'T12:00:00').getFullYear() === now.getFullYear();
-    return '<section class="screen active"><div class="welcome"><img src="' + esc(homeLogo()) + '" alt="Gelatos Lele"><span>Visão geral da empresa</span></div><div class="dashboard-grid">' +
+    const weekStart = businessDate.weekStart();
+    const currentMonth = date => String(date).slice(0,7) === today().slice(0,7);
+    return '<section class="screen active"><div class="welcome"><img src="' + esc(homeLogo()) + '" alt="Gelatos Lele"><div><h1>Visão geral</h1><span>Acompanhe sua produção e suas vendas.</span></div></div><h2 class="section-title">Atalhos</h2><div class="shortcuts"><button data-route="orders:new">' + appIcon('plus') + '<b>Novo pedido</b><span>Venda e confirmação</span></button><button data-route="stock:purchase">' + appIcon('cart') + '<b>Registrar compra</b><span>Itens e fornecedor</span></button><button data-route="production">' + appIcon('production') + '<b>Produzir lote</b><span>Baixa automática</span></button><button data-route="recipes">' + appIcon('recipe') + '<b>Nova receita</b><span>Custo por item</span></button></div><h2 class="section-title">Resumo da empresa</h2><div class="dashboard-grid">' +
       metric('Geladinhos prontos', 'dashReady', 'Estoque disponível', 'stock:ready', true, 'stock') +
       metric('Pedidos de hoje', 'dashOrders', 'Pedidos criados hoje', 'orders:history', false, 'orders') +
       metric('Recebido hoje', 'dashToday', 'Somente pedidos pagos', 'reports:finance:today', false, 'finance') +
@@ -1115,7 +1112,7 @@
       bestCard('Na semana', bestSellers(order => day(order.paidAt || order.date) >= weekStart), 'reports:orders:week') +
       bestCard('No mês', bestSellers(order => currentMonth(day(order.paidAt || order.date))), 'reports:orders:month') +
       bestCard('No geral', bestSellers(() => true), 'reports:orders:all') +
-      '</div><h2 class="section-title">Atalhos</h2><div class="shortcuts"><button data-route="orders:new">' + appIcon('plus') + '<b>Novo pedido</b><span>Venda e confirmação</span></button><button data-route="stock:purchase">' + appIcon('cart') + '<b>Registrar compra</b><span>Itens e fornecedor</span></button><button data-route="production">' + appIcon('production') + '<b>Produzir lote</b><span>Baixa automática</span></button><button data-route="recipes">' + appIcon('recipe') + '<b>Nova receita</b><span>Custo por item</span></button></div></section>';
+      '</div></section>';
   }
   function screen() {
     if (state.screen === 'home') return homeScreen();
@@ -1161,10 +1158,7 @@
     return Math.max(2, Math.min(30, Math.round(n(data.settings.scheduledLeadDays || 2))));
   }
   function scheduledMinDate() {
-    const date = new Date();
-    date.setHours(12, 0, 0, 0);
-    date.setDate(date.getDate() + scheduledLeadDays());
-    return date.toISOString().slice(0, 10);
+    return businessDate.addDays(today(), scheduledLeadDays());
   }
   function orderKindForScreen() {
     const editing = data.orders.find(order => String(order.id) === String(state.editOrder));
@@ -1478,8 +1472,8 @@
       const [year, month] = value.split('-').map(Number);
       return new Date(year, month - 1, 1);
     }
-    const now = new Date();
-    return new Date(now.getFullYear(), now.getMonth(), 1);
+    const [year,month] = today().split('-').map(Number);
+    return new Date(year, month - 1, 1);
   }
   function calendarMonthKey(date) {
     return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0');
@@ -2068,7 +2062,9 @@
     const title = kind === 'orders' ? 'Relatório de pedidos' : kind === 'finance' ? 'Relatório financeiro' : kind === 'production' ? 'Produção mensal' : 'Relatório de estoque';
     const rank = kind === 'orders' && state.reportRanking ? '<section class="panel ranking-panel"><h2>Sabores mais vendidos ' + (state.reportRanking === 'week' ? 'na semana' : state.reportRanking === 'month' ? 'no mês' : 'no geral') + '</h2>' + bestCard('Ranking', bestSellers(order => !state.reportFilter.start || day(order.paidAt || order.date) >= state.reportFilter.start), 'reports:orders:' + state.reportRanking) + '</section>' : '';
     const f = state.reportFilter;
-    return '<section class="screen active">' + heading('Relatórios', title, 'Filtre por data, valor, cliente, sabor, pagamento ou situação e baixe o resultado em Excel.') + rank + '<div class="panel filters">' +
+    const count = Object.entries(f).filter(([key,value]) => key !== 'query' && String(value || '').trim()).length;
+    const filtersTop = '<div class="report-actions">' + field('Buscar', '<input class="filter-search" data-filter="query" value="' + esc(f.query) + '" placeholder="Cliente, sabor, fornecedor...">') + '<button type="button" class="outline" data-action="toggle-report-filters" aria-expanded="' + state.reportFiltersOpen + '" aria-controls="reportFilterFields">Filtros' + (count ? ' (' + count + ')' : '') + ' <span aria-hidden="true">⌄</span></button><button type="button" class="secondary" data-action="export-xlsx">Baixar Excel</button></div>';
+    return '<section class="screen active">' + heading('Relatórios', title, 'Filtre por data, valor, cliente, sabor, pagamento ou situação e baixe o resultado em Excel.') + rank + '<section class="panel report-filter-panel">' + filtersTop + '<div id="reportFilterFields" class="filters"' + (state.reportFiltersOpen ? '' : ' hidden') + '>' +
       field('De', '<input data-filter="start" type="date" value="' + esc(f.start) + '">') +
       field('Até', '<input data-filter="end" type="date" value="' + esc(f.end) + '">') +
       field('Valor mínimo', '<input data-filter="min" inputmode="decimal" value="' + esc(f.min) + '">') +
@@ -2077,8 +2073,7 @@
       (kind === 'orders' ? field('Entrega / retirada', '<select data-filter="location"><option value="">Todos os locais</option>' + Array.from(new Set(data.orders.map(orderDestination))).sort((a, b) => a.localeCompare(b, 'pt-BR')).map(location => '<option value="' + esc(location) + '"' + (f.location === location ? ' selected' : '') + '>' + esc(location) + '</option>').join('') + '</select>') : '') +
       (kind === 'orders' ? field('Tag', '<select data-filter="tag"><option value="">Todas as tags</option>' + Array.from(new Set(data.orders.flatMap(order => Array.isArray(order.tags) ? order.tags : []))).sort((a, b) => a.localeCompare(b, 'pt-BR')).map(tag => '<option value="' + esc(tag) + '"' + (f.tag === tag ? ' selected' : '') + '>' + esc(tag) + '</option>').join('') + '</select>') : '') +
       field('Situação', '<select data-filter="status"><option value="">Todas</option><option value="parcialmente reservado"' + (f.status === 'parcialmente reservado' ? ' selected' : '') + '>Parcialmente reservado</option><option value="encomenda programada"' + (f.status === 'encomenda programada' ? ' selected' : '') + '>Encomenda programada</option><option value="produção e reserva parcial"' + (f.status === 'produção e reserva parcial' ? ' selected' : '') + '>Produção e reserva parcial</option><option value="em produção"' + (f.status === 'em produção' ? ' selected' : '') + '>Em produção</option><option value="aguardando aprovação"' + (f.status === 'aguardando aprovação' ? ' selected' : '') + '>Aguardando aprovação</option><option value="aguardando pagamento"' + (f.status === 'aguardando pagamento' ? ' selected' : '') + '>Aguardando pagamento</option><option value="pago"' + (f.status === 'pago' ? ' selected' : '') + '>Pago</option><option value="cancelado"' + (f.status === 'cancelado' ? ' selected' : '') + '>Cancelado</option><option value="reserva expirada"' + (f.status === 'reserva expirada' ? ' selected' : '') + '>Reserva expirada</option></select>') +
-      field('Buscar', '<input class="filter-search" data-filter="query" value="' + esc(f.query) + '" placeholder="Cliente, local, sabor, fornecedor...">') +
-      '<button class="outline" type="button" data-action="clear-filter">Limpar</button><button class="secondary" type="button" data-action="export-xlsx">Baixar Excel</button></div><div class="panel report-summary">' + totalText + '</div><div class="list">' + (rows.map(row => reportCard(row, kind)).join('') || empty('Nenhum resultado encontrado.')) + '</div></section>';
+      '<button class="outline" type="button" data-action="clear-filter">Limpar filtros</button></div></section><div class="panel report-summary">' + totalText + '</div><div class="list">' + (rows.map(row => reportCard(row, kind)).join('') || empty('Nenhum resultado encontrado.')) + '</div></section>';
   }
   function recipeViewScreen() {
     const recipe = recipeById()[state.viewRecipe];
@@ -2286,8 +2281,7 @@
   function catalogAvailabilityCalendar() {
     const selected = new Set(Array.isArray(data.settings.catalogOpenDates) ? data.settings.catalogOpenDates : []);
     const weekdays = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
-    const month = new Date();
-    month.setHours(12, 0, 0, 0);
+    const month = new Date(today() + 'T12:00:00');
     const calendars = [0, 1, 2].map(offset => {
       const cursor = new Date(month.getFullYear(), month.getMonth() + offset, 1, 12);
       const first = cursor.getDay();
@@ -2463,11 +2457,7 @@
   function renderDashboard() {
     const paid = data.orders.filter(order => order.status === 'paid');
     const balances = paymentBalances();
-    const now = new Date();
-    const month = date => {
-      const parsed = new Date(date + 'T12:00:00');
-      return parsed.getMonth() === now.getMonth() && parsed.getFullYear() === now.getFullYear();
-    };
+    const month = date => String(date).slice(0,7) === today().slice(0,7);
     const paidMonth = paid.filter(order => month(day(order.paidAt || order.date)));
     const monthExpenses = data.expenses.filter(item => item.category !== 'purchase' && month(day(item.date)));
     const monthFinance = finance(paidMonth, monthExpenses);
@@ -2476,7 +2466,7 @@
     set('dashOrders', data.orders.filter(order => day(order.date) === today()).length);
     set('dashToday', money(paid.filter(order => day(order.paidAt || order.date) === today()).reduce((sum, order) => sum + n(order.total), 0)));
     set('dashMonth', money(monthFinance.revenue));
-    set('dashYear', money(paid.filter(order => String(day(order.paidAt || order.date)).slice(0, 4) === String(now.getFullYear())).reduce((sum, order) => sum + n(order.total), 0)));
+    set('dashYear', money(paid.filter(order => String(day(order.paidAt || order.date)).slice(0, 4) === today().slice(0,4)).reduce((sum, order) => sum + n(order.total), 0)));
     set('dashProfit', money(monthFinance.profit));
     set('dashCash', money(balances.Dinheiro));
     set('dashPix', money(balances.Pix));
@@ -4055,7 +4045,7 @@
     const group = event.target.closest('[data-menu]');
     if (group) {
       state.menu = state.menu === group.dataset.menu ? '' : group.dataset.menu;
-      render();
+      document.querySelectorAll('.drawer [data-menu]').forEach(button => { const open = state.menu === button.dataset.menu; button.closest('.nav-group')?.classList.toggle('open', open); button.setAttribute('aria-expanded', String(open)); });
       return;
     }
     const actionNode = event.target.closest('[data-action]');
@@ -4225,6 +4215,7 @@
       data.orderTags = data.orderTags.filter(item => String(item.id) !== String(id));
       save(); render(); return;
     }
+    if (action === 'toggle-report-filters') { state.reportFiltersOpen = !state.reportFiltersOpen; const fields = $('#reportFilterFields'); if (fields) fields.hidden = !state.reportFiltersOpen; actionNode.setAttribute('aria-expanded', String(state.reportFiltersOpen)); return; }
     if (action === 'clear-filter') { state.reportFilter = { start: '', end: '', min: '', max: '', query: '', payment: '', status: '', location: '', tag: '' }; render(); return; }
     if (action === 'export-xlsx') { exportXlsx(); return; }
     if (action === 'optimize-catalog-images') { optimizeCatalogImages(); return; }

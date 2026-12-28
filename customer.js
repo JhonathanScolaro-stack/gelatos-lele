@@ -2,6 +2,7 @@
   'use strict';
 
   const root = document.getElementById('customerApp');
+  const businessDate = window.GelatosDate;
   const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[char]));
   const num = value => {
@@ -53,6 +54,9 @@
   let selectedProductId = '';
   let openCategoryId = '';
   let reviewing = false;
+  let submitting = false;
+  let checkoutError = '';
+  let cartObserver = null;
   let draft = { customer: '', phone: '', mode: 'Retirada', zoneId: '', address: '', thermasGleba: '', thermasQuadra: '', thermasLote: '', thermasRua: '', thermasNumero: '', locationUrl: '', payment: 'Pix', orderKind: 'ready', scheduledFor: '' };
   let orderAttemptId = '';
   let publicImages = Object.create(null);
@@ -137,6 +141,7 @@
     if (!preserveDraft) {
       draft = { customer: '', phone: '', mode: modes[0] || 'Retirada', zoneId: deliveryZones()[0]?.id || '', address: '', thermasGleba: '', thermasQuadra: '', thermasLote: '', thermasRua: '', thermasNumero: '', locationUrl: '', payment: 'Pix', orderKind: 'ready', scheduledFor: scheduledMinDate() };
       orderAttemptId = '';
+      checkoutError = '';
       sessionStorage.removeItem(ORDER_ATTEMPT_KEY);
     }
     selectedProductId = '';
@@ -154,18 +159,18 @@
   function scheduledLeadDays() { return Math.max(2, Math.min(30, Math.floor(num(catalog?.scheduledLeadDays || 2)))); }
   function catalogAvailability(now = new Date()) {
     if (catalog?.catalogAvailabilityMode === 'calendar') {
-      const date = localDate(now);
+      const date = businessDate.dateKey(now);
       const open = Array.isArray(catalog.catalogOpenDates) && catalog.catalogOpenDates.includes(date);
       return open ? { open: true, label: 'Aberto hoje', detail: 'Escolha seus sabores e envie o pedido.' } : { open: false, label: 'Estamos produzindo', detail: 'Hoje o cardápio está fechado para novos pedidos.' };
     }
-    const day = now.getDay();
+    const day = businessDate.weekday(now);
     const entry = catalog?.catalogHours?.[day] || catalog?.catalogHours?.[String(day)];
     // Empresas que já usavam o cardápio antes deste recurso ainda não têm a
     // agenda salva. Mantemos o acesso delas aberto até a proprietária definir
     // horários, para não interromper vendas em uma atualização.
     if (!entry) return { open: true, label: 'Aberto para pedidos', detail: 'Horários de atendimento em configuração.' };
     if (entry.enabled !== true || !/^\d{2}:\d{2}$/.test(String(entry.open || '')) || !/^\d{2}:\d{2}$/.test(String(entry.close || ''))) return { open: false, label: 'Fechado hoje', detail: 'Pedidos pelo cardápio estão fechados hoje.' };
-    const current = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+    const current = businessDate.hourMinute(now);
     const open = current >= entry.open && current < entry.close;
     return open ? { open: true, label: 'Aberto hoje até ' + entry.close, detail: 'Você pode montar e enviar seu pedido agora.' } : { open: false, label: 'Fechado agora', detail: 'Hoje atendemos das ' + entry.open + ' às ' + entry.close + '.' };
   }
@@ -178,19 +183,12 @@
     const logo = imageSource(CATALOG_LOGO_ID) || DEFAULT_CATALOG_LOGO;
     return '<section class="catalog-pause"><div class="catalog-pause-glow"></div>' + managementBack() + '<img class="catalog-pause-logo" src="' + esc(logo) + '" alt="' + esc(catalog?.brand || 'Gelatos Lele') + '"><span class="catalog-pause-kicker">GELATOS LELE</span><h1>Estamos produzindo<br>coisas deliciosas.</h1><p>Hoje o cardápio está fechado para novos pedidos, porque estamos preparando os próximos sabores com todo cuidado.</p><section class="catalog-pause-note"><b>Quer deixar uma mensagem?</b><span>Chame a gente no WhatsApp e teremos prazer em ajudar.</span></section></section>' + catalogCredit() + customerWhatsAppButton();
   }
-  function localDate(value = new Date()) {
-    const date = value instanceof Date ? value : new Date(value + 'T12:00:00');
-    return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
-  }
   function scheduledMinDate() {
-    const date = new Date();
-    date.setHours(12, 0, 0, 0);
-    date.setDate(date.getDate() + scheduledLeadDays());
-    return localDate(date);
+    return businessDate.addDays(businessDate.dateKey(), scheduledLeadDays());
   }
   function isScheduled() { return draft.orderKind === 'scheduled'; }
   function scheduledDateText(value) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return '—';
+    if (!businessDate.valid(value)) return '—';
     return new Date(value + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' });
   }
   function deliveryZones() { return (Array.isArray(catalog?.deliveryZones) ? catalog.deliveryZones : []).map((zone, index) => { const name = String(zone.name || '').trim(); return { id: String(zone.id || index), name, fee: Math.max(0, num(zone.fee)), requiresThermasAddress: Boolean(zone.requiresThermasAddress) || /(thermas|santa\s*b[aá]rbara\s*resort)/i.test(name) }; }).filter(zone => zone.name); }
@@ -220,7 +218,8 @@
   function orderWhatsAppText(result) {
     const lines = (result.items || []).map(item => (num(item.quantity) + 'x ' + String(item.productName || 'Geladinho') + ' — ' + money.format(num(item.total || (num(item.quantity) * num(item.saleUnitPrice)))))).join('\n');
     const delivery = result.deliveryMode === 'Entrega' ? ('Entrega: ' + String(result.deliveryZone || '') + (result.address ? '\nEndereço: ' + String(result.address) : '')) : 'Retirada';
-    return 'Olá! Fiz um pedido pelo cardápio da Gelatos Lele.\n\n' + lines + '\n\n' + delivery + '\nPagamento: ' + String(result.paymentMethod || 'Pix') + '\nTotal: ' + money.format(num(result.total)) + '\nPedido nº ' + String(result.id || result.orderId || '');
+    const schedule = result.orderKind === 'scheduled' && businessDate.valid(result.scheduledFor) ? 'Encomenda para ' + result.scheduledFor.split('-').reverse().join('/') + '\n\n' : '';
+    return 'Olá! Fiz um pedido pelo cardápio da Gelatos Lele.\n\n' + schedule + lines + '\n\n' + delivery + '\nPagamento: ' + String(result.paymentMethod || 'Pix') + '\nTotal: ' + money.format(num(result.total)) + '\nPedido nº ' + String(result.id || result.orderId || '');
   }
   function orderWhatsAppButton(result) {
     const phone = businessWhatsAppNumber();
@@ -316,7 +315,7 @@
     if (draft.customer.trim().length < 2) return 'Informe seu nome.';
     if (draft.phone.replace(/\D/g, '').length < 10) return 'Informe um WhatsApp válido para confirmar o pedido.';
     if (!result.selected.length) return 'Escolha pelo menos um geladinho.';
-    if (isScheduled() && (!/^\d{4}-\d{2}-\d{2}$/.test(draft.scheduledFor) || draft.scheduledFor < scheduledMinDate())) return 'Escolha uma data a partir de ' + scheduledDateText(scheduledMinDate()) + '.';
+    if (isScheduled() && (!businessDate.valid(draft.scheduledFor) || draft.scheduledFor < scheduledMinDate())) return 'Escolha uma data a partir de ' + scheduledDateText(scheduledMinDate()) + '.';
     if (result.delivery && !result.zone) return 'Escolha o local de entrega.';
     if (result.delivery && thermasRequired(result.zone)) {
       if (!['1', '2', '3'].includes(String(draft.thermasGleba)) || ![draft.thermasQuadra, draft.thermasLote, draft.thermasRua, draft.thermasNumero].every(value => String(value || '').trim())) return 'No Thermas, informe Gleba (1, 2 ou 3), quadra, lote, rua e número.';
@@ -361,7 +360,7 @@
   function fulfillmentChooser() {
     const ready = !isScheduled();
     const scheduled = isScheduled();
-    return '<section class="fulfillment-picker" aria-label="Tipo de pedido"><p>Como você quer pedir?</p><div><button type="button" class="' + (ready ? 'selected' : '') + '" data-action="choose-order-kind" data-kind="ready"><b>Pronta entrega</b><span>Escolha somente os sabores que já estão produzidos.</span></button>' + (scheduledEnabled() ? '<button type="button" class="' + (scheduled ? 'selected' : '') + '" data-action="choose-order-kind" data-kind="scheduled"><b>Encomendar</b><span>Peça sabores para uma data futura.</span></button>' : '') + '</div>' + (scheduled ? '<label class="schedule-date">Data desejada<input name="scheduledFor" form="customerOrder" type="date" min="' + scheduledMinDate() + '" value="' + esc(draft.scheduledFor || scheduledMinDate()) + '" required><small>Encomendas precisam de pelo menos ' + scheduledLeadDays() + ' dias para preparo.</small></label>' : '') + '</section>';
+    return '<section class="fulfillment-picker" aria-label="Tipo de pedido"><p>Como você quer pedir?</p><div><button type="button" aria-pressed="' + ready + '" class="' + (ready ? 'selected' : '') + '" data-action="choose-order-kind" data-kind="ready"><b>Pronta entrega</b><span>Escolha somente os sabores que já estão produzidos.</span></button>' + (scheduledEnabled() ? '<button type="button" aria-pressed="' + scheduled + '" class="' + (scheduled ? 'selected' : '') + '" data-action="choose-order-kind" data-kind="scheduled"><b>Encomendar</b><span>Peça sabores para uma data futura.</span></button>' : '') + '</div>' + (scheduled ? '<label class="schedule-date">Data desejada<input name="scheduledFor" form="customerOrder" type="date" min="' + scheduledMinDate() + '" value="' + esc(draft.scheduledFor || scheduledMinDate()) + '" required><small>Encomendas precisam de pelo menos ' + scheduledLeadDays() + ' dias para preparo.</small></label>' : '') + '</section>';
   }
   function totalsMarkup(result) {
     const freightText = !result.quantity ? 'Selecione os sabores' : !result.delivery ? 'R$ 0,00 (retirada)' : result.free ? 'Grátis' : result.zone ? money.format(result.fee) : 'A combinar';
@@ -384,16 +383,30 @@
     const addressPlaceholder = result.delivery ? 'Rua, número, bairro e ponto de referência.' : 'Ex.: horário desejado para retirar.';
     const addressField = usingThermas ? thermasFields(result) : '<label>' + addressLabel + '<textarea name="address"' + (result.delivery ? ' required' : '') + ' placeholder="' + addressPlaceholder + '">' + esc(draft.address) + '</textarea></label>' + (result.delivery ? fixedLocationFields() : '');
     const scheduleNotice = isScheduled() ? '<section class="notice scheduled-notice"><b>Encomenda para ' + esc(scheduledDateText(draft.scheduledFor)) + '.</b><br>Depois do envio, a Gelatos Lele confirmará o preparo e o pagamento pelo WhatsApp.</section>' : '';
-    return pickupNotice + '<form id="customerOrder" class="panel checkout"><h2>Seu pedido</h2>' + scheduleNotice + cartLines(result) + '<label>Seu nome<input name="customer" required value="' + esc(draft.customer) + '" placeholder="Ex.: Maria"></label><label>WhatsApp para confirmação<input name="phone" inputmode="tel" required value="' + esc(draft.phone) + '" placeholder="Ex.: 11999999999"></label><p class="small">Usaremos somente para confirmar este pedido.</p><label>Forma de receber<select name="mode">' + modes.map(mode => '<option' + (mode === draft.mode ? ' selected' : '') + '>' + esc(mode) + '</option>').join('') + '</select></label>' + zoneField + addressField + '<label>Forma de pagamento<select name="payment"><option' + (draft.payment === 'Pix' ? ' selected' : '') + '>Pix</option><option' + (draft.payment === 'Dinheiro' ? ' selected' : '') + '>Dinheiro</option><option' + (draft.payment === 'Crédito' ? ' selected' : '') + '>Crédito</option><option' + (draft.payment === 'Débito' ? ' selected' : '') + '>Débito</option></select></label>' + totalsMarkup(result) + '<button class="primary"' + (closed ? ' disabled' : '') + '>' + (closed ? 'Pedidos fechados agora' : 'Revisar pedido') + '</button><p class="small">' + (closed ? 'O cardápio volta a aceitar pedidos no próximo horário de atendimento.' : 'Antes de enviar, você verá itens, frete, endereço e valor total.') + '</p></form>';
+    return pickupNotice + '<form id="customerOrder" class="panel checkout"><h2>Seu pedido</h2>' + checkoutErrorMarkup() + scheduleNotice + cartLines(result) + '<label>Seu nome<input name="customer" required value="' + esc(draft.customer) + '" placeholder="Ex.: Maria"></label><label>WhatsApp para confirmação<input name="phone" inputmode="tel" required value="' + esc(draft.phone) + '" placeholder="Ex.: 11999999999"></label><p class="small">Usaremos somente para confirmar este pedido.</p><label>Forma de receber<select name="mode">' + modes.map(mode => '<option' + (mode === draft.mode ? ' selected' : '') + '>' + esc(mode) + '</option>').join('') + '</select></label>' + zoneField + addressField + '<label>Forma de pagamento<select name="payment"><option' + (draft.payment === 'Pix' ? ' selected' : '') + '>Pix</option><option' + (draft.payment === 'Dinheiro' ? ' selected' : '') + '>Dinheiro</option><option' + (draft.payment === 'Crédito' ? ' selected' : '') + '>Crédito</option><option' + (draft.payment === 'Débito' ? ' selected' : '') + '>Débito</option></select></label>' + totalsMarkup(result) + '<button class="primary"' + (closed ? ' disabled' : '') + '>' + (closed ? 'Pedidos fechados agora' : 'Revisar pedido') + '</button><p class="small">' + (closed ? 'O cardápio volta a aceitar pedidos no próximo horário de atendimento.' : 'Antes de enviar, você verá itens, frete, endereço e valor total.') + '</p></form>';
   }
   function reviewForm(result) {
     const deliveryText = result.delivery ? (result.zone?.name || 'Local não informado') : 'Retirada';
     const addressText = result.delivery ? deliveryAddress(result) : (catalog.pickupAddress || draft.address || 'A combinar');
     const orderDescription = isScheduled() ? 'Ao enviar, o que já estiver pronto será separado para você; somente os sabores restantes entram na programação de produção. A confirmação será enviada pelo WhatsApp.' : 'Ao enviar, o estoque será reservado por um tempo limitado até a Gelatos Lele aprovar o pedido.';
     const scheduling = isScheduled() ? '<dt>Encomenda para</dt><dd>' + esc(scheduledDateText(draft.scheduledFor)) + '</dd>' : '';
-    return '<form id="customerOrder" class="panel checkout checkout-review"><h2>Confira seu pedido</h2><p class="small">' + orderDescription + '</p>' + cartLines(result) + '<dl class="review-details"><dt>Cliente</dt><dd>' + esc(draft.customer) + '</dd><dt>WhatsApp</dt><dd>' + esc(draft.phone) + '</dd>' + scheduling + '<dt>Recebimento</dt><dd>' + esc(draft.mode) + '</dd><dt>Local</dt><dd>' + esc(deliveryText) + '</dd><dt>Endereço</dt><dd>' + esc(addressText).replace(/\n/g, '<br>') + '</dd><dt>Pagamento</dt><dd>' + esc(draft.payment) + '</dd></dl>' + totalsMarkup(result) + '<div class="checkout-actions"><button type="button" class="outline" data-action="edit-checkout">Editar pedido</button><button class="primary">Enviar pedido</button></div></form>';
+    return '<form id="customerOrder" class="panel checkout checkout-review"><h2>Confira seu pedido</h2>' + checkoutErrorMarkup() + '<p class="small">' + orderDescription + '</p>' + cartLines(result) + '<dl class="review-details"><dt>Cliente</dt><dd>' + esc(draft.customer) + '</dd><dt>WhatsApp</dt><dd>' + esc(draft.phone) + '</dd>' + scheduling + '<dt>Recebimento</dt><dd>' + esc(draft.mode) + '</dd><dt>Local</dt><dd>' + esc(deliveryText) + '</dd><dt>Endereço</dt><dd>' + esc(addressText).replace(/\n/g, '<br>') + '</dd><dt>Pagamento</dt><dd>' + esc(draft.payment) + '</dd></dl>' + totalsMarkup(result) + '<div class="checkout-actions"><button type="button" class="outline" data-action="edit-checkout">Editar pedido</button><button class="primary">Enviar pedido</button></div></form>';
+  }
+  function checkoutErrorMarkup() { return '<p class="checkout-error" id="checkoutError" role="alert"' + (checkoutError ? '' : ' hidden') + '>' + esc(checkoutError) + '</p>'; }
+  function showCheckoutError(message) {
+    checkoutError = message;
+    const node = document.getElementById('checkoutError');
+    if (node) { node.textContent = message; node.hidden = !message; node.scrollIntoView({block:'center', behavior:'smooth'}); }
+  }
+  function jumpToCheckout() {
+    document.getElementById('customerOrder')?.scrollIntoView({block:'start',behavior:'smooth'});
+  }
+  function mobileCart(result) {
+    return !reviewing && result.quantity && catalogIsOpen()
+      ? '<div class="mobile-cart"><div><small>' + result.quantity + (result.quantity === 1 ? ' geladinho' : ' geladinhos') + '</small><b>' + money.format(result.subtotal) + '</b></div><button type="button" data-action="jump-checkout">Ver pedido <span aria-hidden="true">→</span></button></div>' : '';
   }
   function render() {
+    cartObserver?.disconnect();
     if (catalog?.catalogAvailabilityMode === 'calendar' && !catalogIsOpen()) { root.innerHTML = productionPauseScreen(); return; }
     const result = orderTotals();
     const zones = deliveryZones();
@@ -404,7 +417,13 @@
     root.innerHTML = '<section class="hero">' + managementBack() + '<img class="catalog-logo" src="' + esc(logo) + '" alt="' + esc(catalog.brand || 'Gelatos Lele') + '"><h1 class="catalog-brand-name">' + esc(catalog.brand || 'Gelatos Lele') + '</h1><p>' + esc(catalog.intro || 'Confira os sabores disponíveis.') + '</p></section>' + availabilityBanner() +
       (catalog.address ? '<section class="notice"><b>Informações:</b><br>' + esc(catalog.address).replace(/\n/g, '<br>') + '</section>' : '') +
       fulfillmentChooser() + '<section class="products"><div class="catalog-heading"><div><h2>' + (isScheduled() ? 'Cardápio para encomenda' : 'Cardápio pronta entrega') + '</h2><span>' + (isScheduled() ? 'Escolha sabores para a data desejada. A produção será confirmada pela Gelatos Lele.' : 'Escolha por tipo e toque em um sabor para informar a quantidade.') + '</span></div><button type="button" class="catalog-refresh" data-action="refresh-catalog">Atualizar disponibilidade</button></div>' + products + '</section>' +
-      (reviewing ? reviewForm(result) : orderForm(result, zones, modes)) + catalogCredit() + customerWhatsAppButton();
+      (reviewing ? reviewForm(result) : orderForm(result, zones, modes)) + catalogCredit() + mobileCart(result) + customerWhatsAppButton();
+    const bar = root.querySelector('.mobile-cart');
+    const form = document.getElementById('customerOrder');
+    if (bar && form && 'IntersectionObserver' in window) {
+      cartObserver = new IntersectionObserver(([entry]) => { bar.classList.toggle('cart-in-checkout', entry.isIntersecting); }, {rootMargin:'0px 0px -90px 0px', threshold:0.08});
+      cartObserver.observe(form);
+    }
   }
   function confirmation(result) {
     const freight = num(result.freight) > 0 ? '<p>Frete: ' + money.format(num(result.freight)) + '</p>' : '';
@@ -417,6 +436,7 @@
     root.innerHTML = '<section class="hero">' + managementBack() + '<h1>Pedido recebido</h1><p>' + (scheduled ? 'Recebemos sua encomenda e já separamos automaticamente tudo o que estava pronto.' : 'Recebemos seu pedido e reservamos os geladinhos selecionados temporariamente.') + '</p></section><section class="panel confirmation"><h2>Total: ' + money.format(num(result.total)) + '</h2><p>Pedido nº ' + esc(result.id || result.orderId || '—') + '. A Gelatos Lele confirmará os próximos passos pelo WhatsApp informado.</p>' + schedule + allocation + reservation + freight + '<div class="checkout-actions"><button class="primary" id="newOrder">Fazer outro pedido</button>' + orderWhatsAppButton(result) + '</div><p class="small">Se preferir, envie também esta cópia para o WhatsApp. O pedido já está registrado e o estoque já foi reservado.</p></section>' + catalogCredit() + customerWhatsAppButton();
     document.getElementById('newOrder')?.addEventListener('click', () => {
       orderAttemptId = '';
+      checkoutError = '';
       sessionStorage.removeItem(ORDER_ATTEMPT_KEY);
       loadCatalog();
     });
@@ -424,19 +444,23 @@
   function reviewOrder() {
     syncDraft(document.getElementById('customerOrder'));
     const error = validateOrderDraft(orderTotals());
-    if (error) { alert(error); return; }
+    if (error) { showCheckoutError(error); return; }
+    checkoutError = '';
     if (!orderAttemptId) {
       orderAttemptId = sessionStorage.getItem(ORDER_ATTEMPT_KEY) || newAttemptId();
       sessionStorage.setItem(ORDER_ATTEMPT_KEY, orderAttemptId);
     }
     reviewing = true;
     render();
-    root.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    jumpToCheckout();
   }
   async function submitOrder() {
+    if (submitting) return;
     const result = orderTotals();
     const error = validateOrderDraft(result);
-    if (error) { alert(error); reviewing = false; render(); return; }
+    if (error) { checkoutError = error; reviewing = false; render(); jumpToCheckout(); return; }
+    submitting = true;
+    checkoutError = '';
     const button = document.querySelector('#customerOrder button.primary');
     if (button) { button.disabled = true; button.textContent = 'Confirmando pedido…'; }
     try {
@@ -445,9 +469,10 @@
       confirmation(saved);
     } catch (error) {
       if (button) { button.disabled = false; button.textContent = 'Confirmar pedido'; }
-      alert((error.message || 'Não foi possível confirmar o pedido.') + ' Vamos conferir o cardápio sem perder este pedido; tente confirmar novamente somente se ele não aparecer como confirmado.');
-      loadCatalog(true);
-    }
+      checkoutError = (error.message || 'Não foi possível confirmar o pedido.') + ' Confira o pedido e tente novamente somente se ele não estiver confirmado.';
+      await loadCatalog(true);
+      jumpToCheckout();
+    } finally { submitting = false; }
   }
   async function loadCatalog(preserveDraft = false) {
     root.innerHTML = '<section class="error"><b>Carregando cardápio…</b><br>Estamos conferindo os sabores disponíveis.</section>';
@@ -455,17 +480,20 @@
     catch (_) {
       const legacy = legacyCatalog();
       if (legacy) { start(legacy, preserveDraft); return; }
-      root.innerHTML = '<section class="error"><b>Não foi possível abrir o cardápio agora.</b><br>Confira sua internet e tente novamente.</section>';
+      root.innerHTML = '<section class="error"><b>Não foi possível abrir o cardápio agora.</b><br>Confira sua internet e tente novamente.<button type="button" class="outline" data-action="retry-catalog">Tentar novamente</button></section>';
     }
   }
   document.addEventListener('click', event => {
     const action = event.target.closest('[data-action]')?.dataset.action;
+    if (submitting) return;
+    if (action === 'jump-checkout') { syncDraft(document.getElementById('customerOrder')); jumpToCheckout(); return; }
     if (action === 'back-customer') {
       // O histórico pode apontar para WhatsApp, uma busca ou uma aba fechada.
       // A área de gestão tem uma rota fixa, então voltar sempre funciona.
       location.href = managementUrl();
       return;
     }
+    if (action === 'retry-catalog') { loadCatalog(Boolean(catalog)); return; }
     if (action === 'refresh-catalog') {
       syncDraft(document.getElementById('customerOrder'));
       loadCatalog(true);
@@ -540,11 +568,11 @@
     render();
   });
   document.addEventListener('change', event => {
-    if (!event.target.closest('#customerOrder')) return;
+    if (!event.target.closest('#customerOrder') && event.target.form?.id !== 'customerOrder') return;
     syncDraft(document.getElementById('customerOrder'));
     if (event.target.name === 'mode' || event.target.name === 'zoneId' || event.target.name === 'scheduledFor') { reviewing = false; render(); }
   });
-  document.addEventListener('input', event => { if (event.target.closest('#customerOrder')) { syncDraft(document.getElementById('customerOrder')); reviewing = false; } });
+  document.addEventListener('input', event => { if (event.target.closest('#customerOrder') || event.target.form?.id === 'customerOrder') { syncDraft(document.getElementById('customerOrder')); reviewing = false; } });
   document.addEventListener('submit', event => {
     if (event.target.id !== 'customerOrder') return;
     event.preventDefault();

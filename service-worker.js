@@ -1,64 +1,59 @@
-const CACHE = 'gelatos-lele-company-v79-order-tags';
+const CACHE = 'gelatos-lele-company-v80-mobile';
 const ASSETS = [
   './',
   './index.html',
-  './styles-v11.css',
-  './styles-v18.css',
-  './styles-v32.css',
-  './styles-v51.css',
-  './styles-v59.css',
-  './styles-v60.css',
-  './styles-v61.css',
-  './styles-v62.css',
-  './styles-v63.css',
-  './styles-v64.css',
-  './styles-v66.css',
-  './styles-v67.css',
-  './styles-v68.css',
-  './business-core.js',
-  './cloud-config.js',
-  './cloud-sync.js',
-  './app-v18.js',
+  './customer.html',
   './manifest.webmanifest',
-  './service-worker.js',
   './logo-transparente-v2.png',
   './icon-logo-sistema-v68.png',
   './icon-oficial-v2.png',
-  './customer.html',
-  './customer.css',
-  './customer-v31.css',
-  './customer-v32.css',
-  './customer-v36.css',
-  './customer-v51.css',
-  './customer-v53.css',
-  './customer-v59.css',
-  './customer-v60.css',
-  './customer-v62.css',
-  './customer-v64.css',
-  './customer-v66.css',
-  './customer-v67.css',
-  './customer-v68.css',
-  './customer.js'
+  './styles-v18.css?v=59',
+  './styles-v32.css?v=59',
+  './styles-v51.css?v=59',
+  './styles-v59.css?v=59',
+  './styles-v60.css?v=60',
+  './styles-v61.css?v=61',
+  './styles-v67.css?v=75',
+  './styles-v68.css?v=78',
+  './styles-v80.css?v=80',
+  './business-core.js?v=62',
+  './business-date.js?v=80',
+  './cloud-config.js?v=62',
+  './cloud-sync.js?v=75',
+  './app-v18.js?v=80',
+  './customer.css?v=59',
+  './customer-v31.css?v=59',
+  './customer-v32.css?v=59',
+  './customer-v36.css?v=59',
+  './customer-v51.css?v=59',
+  './customer-v53.css?v=59',
+  './customer-v59.css?v=59',
+  './customer-v60.css?v=60',
+  './customer-v67.css?v=68',
+  './customer-v68.css?v=70',
+  './customer-v80.css?v=80',
+  './cloud-sync.js?v=62',
+  './customer.js?v=80'
 ];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim()));
+  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('gelatos-lele-company-') && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET') return;
   // O catálogo e os pedidos vêm da nuvem. Nunca colocamos respostas do
   // banco no cache do navegador: assim o próximo cliente vê o estoque real.
-  if (new URL(event.request.url).origin !== self.location.origin) return;
   const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin || !url.href.startsWith(self.registration.scope)) return;
   // HTML sempre vem primeiro da rede. Assim quem instalou o app não fica preso
   // em uma tela/script antigo depois que a empresa publica uma correção.
   if (event.request.mode === 'navigate') {
     const fallback = url.pathname.endsWith('/customer.html') ? './customer.html' : './index.html';
     event.respondWith(fetch(event.request).then(response => {
       const copy = response.clone();
-      caches.open(CACHE).then(cache => cache.put(event.request, copy));
+      if (response.ok) caches.open(CACHE).then(cache => cache.put(event.request, copy)).catch(() => {});
       return response;
     }).catch(() => caches.match(fallback)));
     return;
@@ -69,9 +64,9 @@ self.addEventListener('fetch', event => {
   const matchOptions = url.searchParams.has('v') ? undefined : { ignoreSearch: true };
   event.respondWith(caches.match(event.request, matchOptions).then(cached => cached || fetch(event.request).then(response => {
     const copy = response.clone();
-    caches.open(CACHE).then(cache => cache.put(event.request, copy));
+    if (response.ok) caches.open(CACHE).then(cache => cache.put(event.request, copy)).catch(() => {});
     return response;
-  }).catch(() => caches.match(event.request, { ignoreSearch: true }))));
+  }).catch(() => caches.match(event.request, matchOptions))));
 });
 self.addEventListener('push', event => {
   let payload = {};
