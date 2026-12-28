@@ -429,6 +429,8 @@
   let productionSubmitting = false;
   let deferredInstall = null;
   let rememberedBrowserScreen = '';
+  let renderedScreen = '';
+  let renderSequence = 0;
   let applyingBrowserHistory = false;
   const state = {
     screen: loadLastScreen(),
@@ -954,7 +956,7 @@
     else if (route.startsWith('tools:')) state.screen = 'tools-' + route.split(':')[1];
     else if (route.startsWith('settings:')) state.screen = 'settings-' + route.split(':')[1];
     else state.screen = route;
-    render();
+    render({ preserveScroll: false });
     if (state.screen === 'settings-team') loadTeamMembers();
     if (state.screen === 'settings-backup') loadServerBackups();
     refreshFromCloud(true);
@@ -998,7 +1000,7 @@
     applyingBrowserHistory = true;
     state.screen = screen;
     rememberedBrowserScreen = screen;
-    render();
+    render({ preserveScroll: false });
     applyingBrowserHistory = false;
   });
   function reportPreset(preset) {
@@ -2484,26 +2486,71 @@
     set('financeExpense', money(finance().expense));
     set('financeProfit', money(finance().profit));
   }
+  // A tela pode ser reconstruída tanto por uma ação local como por uma
+  // atualização da nuvem. Na mesma tela, mantenha os cartões abertos e
+  // a posição de leitura; uma navegação real continua começando no topo.
+  function screenDetails() {
+    const keyed = new Map();
+    const ambiguous = new Set();
+    document.querySelectorAll('#app main details').forEach(card => {
+      const control = card.querySelector('[data-action][data-id]');
+      const summary = card.querySelector(':scope > summary');
+      const key = card.id ? 'id:' + card.id
+        : control ? JSON.stringify([control.dataset.action, control.dataset.id])
+        : summary ? 'summary:' + summary.textContent.trim() : '';
+      if (!key || ambiguous.has(key)) return;
+      if (keyed.has(key)) { keyed.delete(key); ambiguous.add(key); }
+      else keyed.set(key, card);
+    });
+    return keyed;
+  }
   function render(options = {}) {
-    const scrollTop = options.preserveScroll ? window.scrollY : 0;
+    const sequence = ++renderSequence;
+    const preserve = options.preserveScroll ?? (renderedScreen === state.screen);
+    const sameScreen = preserve && renderedScreen === state.screen;
+    const scrollTop = preserve ? window.scrollY : 0;
+    const openCards = new Set();
+    let anchor = null;
+    if (sameScreen) {
+      for (const [key, card] of screenDetails()) {
+        if (card.open) openCards.add(key);
+        const rect = card.getBoundingClientRect();
+        if (!anchor && rect.bottom > 0 && rect.top < window.innerHeight) {
+          anchor = { key, top: rect.top };
+        }
+      }
+    }
     rememberBrowserScreen();
     refreshNotices();
     saveLocal();
     rememberScreen();
     $('#app').innerHTML = shell();
+    renderedScreen = state.screen;
     renderDashboard();
-    if (!options.preserveScroll) {
-      window.scrollTo({ top: 0, behavior: 'instant' });
-      return;
-    }
-    requestAnimationFrame(() => {
-      window.scrollTo({ top: scrollTop, behavior: 'instant' });
-      const nextField = options.focusSelector ? $(options.focusSelector) : null;
-      if (nextField) {
-        nextField.focus({ preventScroll: true });
-        nextField.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    let nextTop = scrollTop;
+    if (sameScreen) {
+      const cards = screenDetails();
+      for (const key of openCards) {
+        const card = cards.get(key);
+        if (card) card.open = true;
       }
-    });
+      const nextAnchor = anchor && cards.get(anchor.key);
+      if (nextAnchor) nextTop = window.scrollY + nextAnchor.getBoundingClientRect().top - anchor.top;
+    }
+    // Restaure após abrir os cartões, de forma síncrona para evitar piscar
+    // no topo. Um cartão removido usa a posição anterior, limitada pelo
+    // tamanho atual da página.
+    window.scrollTo({ top: Math.max(0, nextTop), behavior: 'instant' });
+    if (preserve && options.focusSelector) {
+      requestAnimationFrame(() => {
+        if (sequence !== renderSequence) return;
+        const nextField = $(options.focusSelector);
+        if (nextField) {
+          nextField.focus({ preventScroll: true });
+          nextField.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+        }
+      });
+    }
   }
   function orderLines() {
     const scheduled = orderKindForScreen() === 'scheduled';
