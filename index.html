@@ -16,7 +16,7 @@
   <link rel="stylesheet" href="styles-v67.css?v=75">
   <link rel="stylesheet" href="styles-v68.css?v=78">
   <title>Gelatos Lele — Gestão</title>
-  <link rel="stylesheet" href="styles-v80.css?v=80">
+  <link rel="stylesheet" href="styles-v80.css?v=81">
 </head>
 <body>
   <div id="app"></div>
@@ -29,7 +29,7 @@
     // do sistema. No navegador, o PWA continua com o mesmo comportamento.
     if (!window.Capacitor?.isNativePlatform?.() && 'serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./service-worker.js?v=80').then(function (registration) {
+        navigator.serviceWorker.register('./service-worker.js?v=81').then(function (registration) {
           registration.update().catch(function () {});
           // Não recarregue a página sozinha: isso descartava formulário ou carrinho.
           // A próxima navegação usa os arquivos versionados mais recentes.

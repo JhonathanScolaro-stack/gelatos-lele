@@ -27,7 +27,7 @@ html { scroll-behavior:smooth; }
   .quantity button { width:44px; height:44px; flex:none; }
   .quantity small { min-width:0; overflow-wrap:anywhere; }
   .panel.checkout { padding:14px; border-radius:16px; box-shadow:0 3px 14px rgba(80,35,47,.07); }
-  input,select,textarea { font-size:16px; min-width:0; max-width:100%; }
+  input,select,textarea { font-size:15px; min-width:0; max-width:100%; }
   .cart-lines li > span { min-width:0; overflow-wrap:anywhere; }
   .mobile-cart { display:flex; position:fixed; z-index:22; left:max(12px,env(safe-area-inset-left)); right:max(12px,env(safe-area-inset-right)); bottom:max(10px,env(safe-area-inset-bottom)); justify-content:space-between; align-items:center; gap:10px; padding:9px 10px 9px 15px; border:1px solid #e4cdd2; border-radius:15px; background:#fff; box-shadow:0 7px 28px rgba(80,35,47,.20); }
   .mobile-cart div { display:grid; min-width:0; gap:2px; text-align:left; }
@@ -42,4 +42,12 @@ html { scroll-behavior:smooth; }
   .mobile-cart.cart-in-checkout { visibility:hidden; pointer-events:none; }
   .mobile-cart.cart-in-checkout + .catalog-whatsapp { bottom:max(12px,env(safe-area-inset-bottom)); }
   #customerApp:has(#customerOrder :focus) .catalog-whatsapp { visibility:hidden; pointer-events:none; }
+}
+
+/* v81: texto de preenchimento regular e botões de ação em negrito. */
+input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea {
+  font-size:15px; font-weight:400;
+}
+button.primary,button.outline,.mobile-cart button {
+  font-size:15px; font-weight:850;
 }
