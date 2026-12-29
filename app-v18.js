@@ -940,6 +940,9 @@
   }
 
   function navigate(route) {
+    if (state.screen === 'order-edit') {
+      state.editOrder = ''; state.orderDraft = null; state.orderLines = [{ productId: '', quantity: 1, discountPerUnit: 0 }];
+    }
     document.body.classList.remove('drawer-open');
     state.notices = false;
     if (route === 'home') state.screen = 'home';
@@ -1166,7 +1169,7 @@
     return businessDate.addDays(today(), scheduledLeadDays());
   }
   function orderKindForScreen() {
-    const editing = data.orders.find(order => String(order.id) === String(state.editOrder));
+    const editing = state.screen === 'order-edit' ? data.orders.find(order => String(order.id) === String(state.editOrder)) : null;
     return editing ? editing.orderKind : state.orderDraft?.orderKind === 'scheduled' ? 'scheduled' : 'ready';
   }
   function orderDeliveryModes() {
@@ -1231,7 +1234,7 @@
       payment: f.payment?.value || 'Pix',
       date: f.date?.value || today(),
       dueDate: f.dueDate?.value || today(),
-      orderKind: f.orderKind?.value === 'scheduled' ? 'scheduled' : orderKindForScreen(),
+      orderKind: ['scheduled', 'ready'].includes(f.orderKind?.value) ? f.orderKind.value : orderKindForScreen(),
       scheduledFor: f.scheduledFor?.value || '',
       deliveryMode: f.deliveryMode?.value || defaultOrderDeliveryMode(),
       zoneId: f.zoneId?.value || '',
@@ -1304,49 +1307,60 @@
   function hasScheduledReservation(order) {
     return order?.orderKind === 'scheduled' && orderReservedQuantity(order) > 0;
   }
+  function orderHistoryLocked(order) {
+    return Boolean(order && (order.archived || ['cancelled', 'expired'].includes(order.status)));
+  }
+  function scheduledReadyToConfirm(order) {
+    return order?.orderKind === 'scheduled' && ['scheduled', 'production'].includes(order.status)
+      && !orderHistoryLocked(order) && Boolean(order.items?.length) && orderFullyReserved(order);
+  }
   function orderStatus(order) {
     if (order.status === 'paid') return 'pago';
     if (order.status === 'cancelled') return 'cancelado';
     if (order.status === 'expired') return 'reserva expirada';
     if (order.status === 'reserved') return 'aguardando aprovação';
     if (order.status === 'confirmed') return 'aguardando pagamento';
+    if (scheduledReadyToConfirm(order)) return 'totalmente reservado';
     if (order.status === 'scheduled') return hasScheduledReservation(order) ? 'parcialmente reservado' : 'encomenda programada';
     if (order.status === 'production') return hasScheduledReservation(order) ? 'produção e reserva parcial' : 'em produção';
     return 'pendente';
   }
   function orderCard(order) {
+    const locked = orderHistoryLocked(order);
     const lines = order.items.map(item => {
       const reserved = lineReservedQuantity(order, item);
       const pending = linePendingQuantity(order, item);
-      const allocation = order.orderKind === 'scheduled'
+      const allocation = order.orderKind === 'scheduled' && !locked
         ? '<small class="allocation"><b>Separado:</b> ' + qtyText(reserved) + ' · <b>Pendente de produção:</b> ' + qtyText(pending) + '</small>'
         : '';
       const discount = n(item.discountTotal);
       return '<li>' + qtyText(item.quantity) + ' × ' + esc(item.productName) + ' — ' + money(item.total) + (discount > 0 ? '<small class="allocation">Desconto neste sabor: ' + money(discount) + '</small>' : '') + allocation + '</li>';
     }).join('');
-    const locked = order.status === 'cancelled' || order.status === 'expired';
     const pick = order.items.map((item, index) => {
       const quantity = lineReservedQuantity(order, item);
       return quantity > 0 ? '<label><input type="checkbox" data-pick="' + esc(order.id) + ':' + index + '"' + (item.picked ? ' checked' : '') + (locked ? ' disabled' : '') + '> Separar ' + qtyText(quantity) + ' × ' + esc(item.productName) + '</label>' : '';
     }).join('');
-    let actions = '<button class="outline" data-action="edit-order" data-id="' + esc(order.id) + '">Editar</button>';
-    if (order.status === 'reserved') actions += '<button class="primary" data-action="approve-order" data-id="' + esc(order.id) + '">Aprovar pedido</button>';
-    if (order.status === 'scheduled') actions += '<button class="primary" data-action="start-scheduled-production" data-id="' + esc(order.id) + '">Marcar em produção</button>';
-    if (order.status === 'production') actions += '<button class="primary" data-action="reserve-scheduled-order" data-id="' + esc(order.id) + '">Reservar itens pendentes</button>';
+    let actions = locked ? '' : '<button class="outline" data-action="edit-order" data-id="' + esc(order.id) + '">Editar</button>';
+    if (!locked && order.status === 'reserved') actions += '<button class="primary" data-action="approve-order" data-id="' + esc(order.id) + '">Aprovar pedido</button>';
+    if (scheduledReadyToConfirm(order)) actions += '<button class="primary" data-action="confirm-reserved-scheduled-order" data-id="' + esc(order.id) + '">Confirmar itens reservados</button>';
+    else if (!locked && order.status === 'scheduled') actions += '<button class="primary" data-action="start-scheduled-production" data-id="' + esc(order.id) + '">Marcar em produção</button>';
+    else if (!locked && order.status === 'production') actions += '<button class="primary" data-action="reserve-scheduled-order" data-id="' + esc(order.id) + '">Reservar itens pendentes</button>';
     // A confirmação comercial não depende de todos os geladinhos estarem
     // prontos. Em encomendas, ela informa o cliente que o pedido foi recebido
     // enquanto a equipe acompanha a produção neste mesmo cartão.
     if (!locked) actions += '<button class="secondary" data-action="send-order" data-id="' + esc(order.id) + '">Enviar confirmação</button>';
-    if (order.status === 'confirmed') actions += '<button class="primary" data-action="mark-paid" data-id="' + esc(order.id) + '">Marcar como pago</button>';
+    if (!locked && order.status === 'confirmed') actions += '<button class="primary" data-action="mark-paid" data-id="' + esc(order.id) + '">Marcar como pago</button>';
     if (!locked) actions += '<button class="outline" data-action="cancel-order" data-id="' + esc(order.id) + '">Cancelar</button>';
-    actions += '<button class="outline danger-button" data-action="delete-order" data-id="' + esc(order.id) + '">Arquivar</button>';
+    if (!order.archived && order.status !== 'paid') actions += '<button class="outline danger-button" data-action="delete-order" data-id="' + esc(order.id) + '">Arquivar</button>';
     const reservation = order.status === 'reserved' ? '<dt>Reserva até</dt><dd>' + brDateTime(order.reservationExpiresAt) + '</dd>' : order.status === 'expired' ? '<dt>Reserva expirada</dt><dd>' + brDateTime(order.expiredAt) + '</dd>' : '';
     const reservedTotal = orderReservedQuantity(order);
     const pendingTotal = orderPendingQuantity(order);
     const schedule = order.orderKind === 'scheduled'
-      ? '<dt>Encomenda para</dt><dd>' + brDate(order.scheduledFor || order.dueDate) + '</dd><dt>Já separado do estoque</dt><dd>' + qtyText(reservedTotal) + ' geladinho(s)</dd><dt>Pendente de produção</dt><dd>' + qtyText(pendingTotal) + ' geladinho(s)</dd>'
+      ? '<dt>Encomenda para</dt><dd>' + brDate(order.scheduledFor || order.dueDate) + '</dd>' + (locked ? '' : '<dt>Já separado do estoque</dt><dd>' + qtyText(reservedTotal) + ' geladinho(s)</dd><dt>Pendente de produção</dt><dd>' + qtyText(pendingTotal) + ' geladinho(s)</dd>')
       : '';
-    const checklist = order.orderKind !== 'scheduled' || reservedTotal > 0
+    const checklist = locked
+      ? '<section class="form-note">Pedido encerrado. O histórico foi preservado; para atender novamente, cadastre um novo pedido.</section>'
+      : order.orderKind !== 'scheduled' || reservedTotal > 0
       ? '<h4>Checklist de separação</h4><div class="pick-list">' + (pick || '<span>Nenhum item separado ainda.</span>') + '</div>'
       : '<section class="form-note"><b>Planejamento de produção:</b> nenhum item desta encomenda estava pronto. Produza os sabores pendentes e então use “Reservar itens pendentes”.</section>';
     const destination = orderDestination(order);
@@ -1589,6 +1603,7 @@
   function orderEditScreen() {
     const order = data.orders.find(item => String(item.id) === String(state.editOrder));
     if (!order) return '<section class="screen active">' + empty('Pedido não encontrado.') + '</section>';
+    if (orderHistoryLocked(order)) return '<section class="screen active">' + empty('Pedido encerrado. Para atender novamente, cadastre um novo pedido.') + '<button class="outline" type="button" data-route="orders:history">Voltar aos pedidos</button></section>';
     const matchingZone = deliveryZones(data.settings.deliveryZones).find(zone => zone.name === String(order.deliveryZone || ''));
     const draft = { customer: order.customer, phone: order.phone || '', tags: (order.tags || []).join(', '), payment: order.paymentMethod, date: order.date, dueDate: order.dueDate, orderKind: order.orderKind, scheduledFor: order.scheduledFor || order.dueDate, deliveryMode: order.deliveryMode || order.mode || defaultOrderDeliveryMode(), zoneId: order.zoneId || matchingZone?.id || '', address: order.address || '', ...(state.orderDraft || {}) };
     const scheduled = order.orderKind === 'scheduled';
@@ -1603,7 +1618,7 @@
       field('Forma de pagamento', '<select name="payment">' + METHODS.map(method => '<option' + (draft.payment === method ? ' selected' : '') + '>' + method + '</option>').join('') + '</select>') +
       dateField +
       field('Data do pedido', '<input name="date" type="date" value="' + esc(draft.date) + '">') +
-      '</div><div class="section-line"><div><h3>Itens</h3><p>' + (scheduled ? 'Você pode incluir qualquer sabor ativo. Os que já estiverem prontos serão separados ao salvar; os demais ficam pendentes de produção.' : 'A situação do pedido continua paga, pendente ou cancelada.') + '</p></div></div><div class="line-list">' + orderLinesMarkup() + '</div><button type="button" class="outline full" data-action="add-order-line">+ Adicionar outro geladinho</button><section class="order-fulfillment"><h3>Entrega ou retirada</h3>' + orderFulfillmentFields(draft) + '</section>' + orderTotalMarkup(draft) + '<div class="button-row"><button class="primary">Salvar alterações</button><button class="outline" type="button" data-route="orders:history">Cancelar</button></div></form></section>';
+      '</div><div class="section-line"><div><h3>Itens</h3><p>' + (scheduled ? 'Você pode incluir qualquer sabor ativo. Os que já estiverem prontos serão separados ao salvar; os demais ficam pendentes de produção.' : 'A situação do pedido continua paga, aguardando aprovação ou aguardando pagamento, conforme a situação original.') + '</p></div></div><div class="line-list">' + orderLinesMarkup() + '</div><button type="button" class="outline full" data-action="add-order-line">+ Adicionar outro geladinho</button><section class="order-fulfillment"><h3>Entrega ou retirada</h3>' + orderFulfillmentFields(draft) + '</section>' + orderTotalMarkup(draft) + '<div class="button-row"><button class="primary">Salvar alterações</button><button class="outline" type="button" data-route="orders:history">Cancelar</button></div></form></section>';
   }
   // Revenda começa com o modelo mais simples e seguro: a revendedora compra
   // o lote, o estoque sai na hora e o valor entra em contas a receber. A
@@ -2126,7 +2141,7 @@
       field('Pagamento', '<select data-filter="payment"><option value="">Todos</option>' + METHODS.map(method => '<option' + (f.payment === method ? ' selected' : '') + '>' + method + '</option>').join('') + '</select>') +
       (kind === 'orders' ? field('Entrega / retirada', '<select data-filter="location"><option value="">Todos os locais</option>' + Array.from(new Set(data.orders.map(orderDestination))).sort((a, b) => a.localeCompare(b, 'pt-BR')).map(location => '<option value="' + esc(location) + '"' + (f.location === location ? ' selected' : '') + '>' + esc(location) + '</option>').join('') + '</select>') : '') +
       (kind === 'orders' ? field('Tag', '<select data-filter="tag"><option value="">Todas as tags</option>' + Array.from(new Set(data.orders.flatMap(order => Array.isArray(order.tags) ? order.tags : []))).sort((a, b) => a.localeCompare(b, 'pt-BR')).map(tag => '<option value="' + esc(tag) + '"' + (f.tag === tag ? ' selected' : '') + '>' + esc(tag) + '</option>').join('') + '</select>') : '') +
-      field('Situação', '<select data-filter="status"><option value="">Todas</option><option value="parcialmente reservado"' + (f.status === 'parcialmente reservado' ? ' selected' : '') + '>Parcialmente reservado</option><option value="encomenda programada"' + (f.status === 'encomenda programada' ? ' selected' : '') + '>Encomenda programada</option><option value="produção e reserva parcial"' + (f.status === 'produção e reserva parcial' ? ' selected' : '') + '>Produção e reserva parcial</option><option value="em produção"' + (f.status === 'em produção' ? ' selected' : '') + '>Em produção</option><option value="aguardando aprovação"' + (f.status === 'aguardando aprovação' ? ' selected' : '') + '>Aguardando aprovação</option><option value="aguardando pagamento"' + (f.status === 'aguardando pagamento' ? ' selected' : '') + '>Aguardando pagamento</option><option value="pago"' + (f.status === 'pago' ? ' selected' : '') + '>Pago</option><option value="cancelado"' + (f.status === 'cancelado' ? ' selected' : '') + '>Cancelado</option><option value="reserva expirada"' + (f.status === 'reserva expirada' ? ' selected' : '') + '>Reserva expirada</option></select>') +
+      field('Situação', '<select data-filter="status"><option value="">Todas</option><option value="totalmente reservado"' + (f.status === 'totalmente reservado' ? ' selected' : '') + '>Totalmente reservado</option><option value="parcialmente reservado"' + (f.status === 'parcialmente reservado' ? ' selected' : '') + '>Parcialmente reservado</option><option value="encomenda programada"' + (f.status === 'encomenda programada' ? ' selected' : '') + '>Encomenda programada</option><option value="produção e reserva parcial"' + (f.status === 'produção e reserva parcial' ? ' selected' : '') + '>Produção e reserva parcial</option><option value="em produção"' + (f.status === 'em produção' ? ' selected' : '') + '>Em produção</option><option value="aguardando aprovação"' + (f.status === 'aguardando aprovação' ? ' selected' : '') + '>Aguardando aprovação</option><option value="aguardando pagamento"' + (f.status === 'aguardando pagamento' ? ' selected' : '') + '>Aguardando pagamento</option><option value="pago"' + (f.status === 'pago' ? ' selected' : '') + '>Pago</option><option value="cancelado"' + (f.status === 'cancelado' ? ' selected' : '') + '>Cancelado</option><option value="reserva expirada"' + (f.status === 'reserva expirada' ? ' selected' : '') + '>Reserva expirada</option></select>') +
       '<button class="outline" type="button" data-action="clear-filter">Limpar filtros</button></div></section><div class="panel report-summary">' + totalText + '</div><div class="list">' + (rows.map(row => reportCard(row, kind)).join('') || empty('Nenhum resultado encontrado.')) + '</div></section>';
   }
   function recipeViewScreen() {
@@ -2796,8 +2811,12 @@
       }
       const old = editing ? data.orders.find(order => String(order.id) === String(control(form, 'id').value)) : null;
       if (editing && !old) { toast('Pedido não encontrado.'); return; }
+      if (orderHistoryLocked(old)) { toast('Pedido encerrado. Cadastre um novo pedido.'); return; }
       rememberOrderDraft();
       if (!await confirmLatestStock()) return;
+      if (old?.status === 'reserved' && old.reservationExpiresAt && new Date(old.reservationExpiresAt).getTime() <= Date.now()) {
+        toast('Esta reserva venceu. Atualize a lista de pedidos.'); forceCloudRefresh(); return;
+      }
       lines = orderLines();
       const date = f.date.value || today();
       const snapshot = JSON.stringify(data.readyStock);
@@ -2809,6 +2828,7 @@
         if (old && old.status !== 'cancelled') returnOrder(old, date, 'Estorno para edição');
         const targetKind = old ? old.orderKind : orderDraftFromForm(form).orderKind;
         const pendingPreview = targetKind === 'scheduled' ? scheduledPendingPreview(lines) : 0;
+        if (old?.status === 'paid' && pendingPreview > 0) throw new Error('Uma encomenda paga não pode voltar a ficar pendente de produção. Produza os itens faltantes antes de editar.');
         const meta = manualOrderMeta(form, draftOrderTotal(), old, pendingPreview);
         let result;
         let status;
@@ -2819,7 +2839,8 @@
             : (old?.status === 'paid' ? 'paid' : 'confirmed');
         } else {
           result = reserveOrder(lines, date, old ? 'Pedido editado' : 'Pedido confirmado');
-          status = old?.status === 'paid' ? 'paid' : 'confirmed';
+          // Uma edição não substitui a aprovação da reserva feita pelo cliente.
+          status = old?.status === 'paid' ? 'paid' : old?.status === 'reserved' ? 'reserved' : 'confirmed';
         }
         const total = round(result.revenue + meta.freight);
         const paymentFee = paymentFeeFor(total, f.payment.value);
@@ -2872,7 +2893,7 @@
             ? 'Encomenda salva: ' + reservedText + ' geladinho(s) já foram separados e ' + pendingText + ' ficaram pendentes de produção.'
             : 'Encomenda salva: todos os geladinhos já estavam prontos e foram separados.');
         } else {
-          addNotice('order', 'Pedido confirmado: ' + customer, 'Total de ' + money(total) + ' aguardando pagamento.', 'orders-history', '', currentActorId());
+          addNotice('order', (status === 'reserved' ? 'Pedido atualizado: ' : 'Pedido confirmado: ') + customer, 'Total de ' + money(total) + (status === 'reserved' ? ' aguardando aprovação.' : ' aguardando pagamento.'), 'orders-history', '', currentActorId());
           toast(old ? 'Pedido atualizado e estoque reservado novamente.' : 'Pedido confirmado e estoque reservado.');
         }
         save();
@@ -3585,6 +3606,22 @@
     toast('Pedido aprovado. Agora você pode separar e enviar a confirmação.');
     render();
   }
+  async function confirmReservedScheduledOrder(id) {
+    if (!await confirmLatestStock()) return;
+    const order = data.orders.find(item => String(item.id) === String(id));
+    if (!scheduledReadyToConfirm(order)) {
+      toast('A reserva não está mais completa. Confira o pedido antes de confirmar.');
+      return;
+    }
+    // Pedidos de encomenda do cardápio podem chegar 100% reservados e ainda
+    // programados. A confirmação só muda a etapa, sem baixar o estoque de novo.
+    order.status = 'confirmed';
+    order.stockReserved = true;
+    order.stockReservedAt = new Date().toISOString();
+    save();
+    toast('Encomenda confirmada. Todos os itens já estavam reservados; agora você pode receber o pagamento.');
+    render();
+  }
   function startScheduledProduction(id) {
     const order = data.orders.find(item => String(item.id) === String(id));
     if (!order || order.status !== 'scheduled') return;
@@ -3605,6 +3642,7 @@
     const order = data.orders.find(item => String(item.id) === String(id));
     if (!order || order.status !== 'production' || orderFullyReserved(order)) return;
     const snapshot = JSON.stringify(data.readyStock);
+    const orderSnapshot = JSON.stringify(order);
     try {
       const result = reservePendingScheduledOrder(order, today(), 'Reserva de item pendente para encomenda');
       if (result.pendingQuantity <= 0) {
@@ -3622,16 +3660,20 @@
       render();
     } catch (error) {
       data.readyStock = JSON.parse(snapshot);
+      // A falha em um sabor não deve deixar no pedido a reserva de um sabor
+      // anterior cujo movimento de estoque acabou de ser estornado.
+      Object.assign(order, JSON.parse(orderSnapshot));
       toast(error.message || 'Não foi possível reservar os itens produzidos.');
     }
   }
-  function cancelOrder(id) {
+  async function cancelOrder(id) {
+    if (!await confirmLatestStock()) return;
     const order = data.orders.find(item => String(item.id) === String(id));
     const returnsStock = order?.orderKind === 'scheduled' ? hasScheduledReservation(order) : order?.stockReserved !== false;
     const question = order?.status === 'paid'
       ? 'Este pedido já foi marcado como pago. Confirme somente depois de devolver ou combinar o valor com o cliente. Cancelar' + (returnsStock ? ' devolverá os geladinhos ao estoque' : ' não movimentará estoque, pois a encomenda ainda não foi reservada') + ' e retirará a venda do faturamento.'
       : returnsStock ? 'Cancelar este pedido e devolver os geladinhos que já foram separados ao estoque?' : 'Cancelar esta encomenda? Nenhum geladinho será devolvido porque ainda não havia item separado.';
-    if (!order || order.status === 'cancelled' || !confirm(question)) return;
+    if (!order || orderHistoryLocked(order) || !confirm(question)) return;
     returnOrder(order, today(), 'Pedido cancelado');
     order.status = 'cancelled';
     order.cancelledAt = today();
@@ -3639,15 +3681,17 @@
     toast(returnsStock ? 'Pedido cancelado e itens separados devolvidos ao estoque.' : 'Encomenda cancelada sem movimentar o estoque pronto.');
     render();
   }
-  function deleteOrder(id) {
+  async function deleteOrder(id) {
+    if (!await confirmLatestStock()) return;
     const order = data.orders.find(item => String(item.id) === String(id));
-    if (!order) return;
+    if (!order || order.archived) return;
     if (order.status === 'paid') {
       toast('Pedidos pagos não podem ser arquivados como se nunca tivessem existido. Use Cancelar após tratar o reembolso.');
       return;
     }
-    if (!confirm(order.status === 'cancelled' ? 'Arquivar este pedido cancelado? Ele continuará nos relatórios.' : 'Cancelar e arquivar este pedido? Os geladinhos voltarão ao estoque e o histórico será preservado.')) return;
-    if (order.status !== 'cancelled') {
+    const closed = orderHistoryLocked(order);
+    if (!confirm(closed ? 'Arquivar este pedido encerrado? Ele continuará nos relatórios.' : 'Cancelar e arquivar este pedido? Os geladinhos que já estavam reservados voltarão ao estoque e o histórico será preservado.')) return;
+    if (!closed) {
       returnOrder(order, today(), 'Pedido cancelado e arquivado');
       order.status = 'cancelled';
       order.cancelledAt = today();
@@ -4260,10 +4304,12 @@
     if (action === 'edit-order') {
       const order = data.orders.find(item => String(item.id) === String(id));
       const matchingZone = deliveryZones(data.settings.deliveryZones).find(zone => zone.name === String(order?.deliveryZone || ''));
+      if (orderHistoryLocked(order)) { toast('Pedido encerrado. Cadastre um novo pedido.'); return; }
       if (order) { state.editOrder = id; state.orderLines = order.items.map(line => ({ productId: line.productId, quantity: line.quantity, discountPerUnit: n(line.discountPerUnit) })); state.orderDraft = { customer: order.customer, phone: order.phone || '', payment: order.paymentMethod, date: order.date, dueDate: order.dueDate, orderKind: order.orderKind, scheduledFor: order.scheduledFor || order.dueDate, deliveryMode: order.deliveryMode || order.mode || defaultOrderDeliveryMode(), zoneId: order.zoneId || matchingZone?.id || '', address: order.address || '', thermasGleba: order.thermasGleba || '', thermasQuadra: order.thermasQuadra || '', thermasLote: order.thermasLote || '', thermasRua: order.thermasRua || '', thermasNumero: order.thermasNumero || '', locationUrl: order.locationUrl || '' }; state.screen = 'order-edit'; render(); }
       return;
     }
     if (action === 'approve-order') { approveOrder(id); return; }
+    if (action === 'confirm-reserved-scheduled-order') { confirmReservedScheduledOrder(id); return; }
     if (action === 'start-scheduled-production') { startScheduledProduction(id); return; }
     if (action === 'reserve-scheduled-order') { reserveScheduledOrder(id); return; }
     if (action === 'mark-paid') { markPaid(id); return; }

@@ -26,7 +26,7 @@
     // permaneçam presos aos arquivos de uma versão anterior do cardápio.
     if (!window.Capacitor?.isNativePlatform?.() && 'serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./service-worker.js?v=84').then(function (registration) {
+        navigator.serviceWorker.register('./service-worker.js?v=85').then(function (registration) {
           registration.update().catch(function () {});
           // Não recarregue a página sozinha: isso descartava formulário ou carrinho.
           // A próxima navegação usa os arquivos versionados mais recentes.
