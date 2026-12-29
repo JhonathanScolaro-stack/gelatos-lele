@@ -32,6 +32,7 @@
   const managementUrl = () => location.origin + location.pathname.replace(/[^/]*$/, '') + 'index.html?v=62';
   const openedFromManagement = () => new URLSearchParams(location.search).get('gestao') === '1';
   const ORDER_ATTEMPT_KEY = 'gelatos-lele-customer-order-attempt-v1';
+  const PENDING_ORDER_KEY = 'gelatos-lele-pending-order-v2';
   const CUSTOMER_CLIENT_KEY = 'gelatos-lele-customer-client-v1';
   const PUBLIC_IMAGE_CACHE_PREFIX = 'gelatos-lele-public-image-v1:';
   const CATALOG_LOGO_ID = '__catalog_logo__';
@@ -61,9 +62,44 @@
   let cartObserver = null;
   let draft = { customer: '', phone: '', mode: 'Retirada', zoneId: '', address: '', thermasGleba: '', thermasQuadra: '', thermasLote: '', thermasRua: '', thermasNumero: '', locationUrl: '', payment: 'Pix', orderKind: 'ready', scheduledFor: '' };
   let orderAttemptId = '';
+  let pendingOrder = readPendingOrder();
   let publicImages = Object.create(null);
   let pendingPublicImages = new Set();
 
+  function readPendingOrder() {
+    try {
+      const pending = JSON.parse(sessionStorage.getItem(PENDING_ORDER_KEY) || 'null');
+      const p = pending?.payload;
+      if (!p || typeof p.requestId !== 'string' || p.requestId.length < 8 || typeof p.clientId !== 'string' || p.clientId.length < 16 || !Array.isArray(p.items) || !p.items.length || !Number.isFinite(pending.createdAt)) return null;
+      return pending;
+    } catch (_) { return null; }
+  }
+  function savePendingOrder(pending) {
+    pendingOrder = pending;
+    try { sessionStorage.setItem(PENDING_ORDER_KEY, JSON.stringify(pending)); } catch (_) { /* In-memory recovery remains available. */ }
+  }
+  function clearPendingOrder() {
+    pendingOrder = null;
+    try { sessionStorage.removeItem(PENDING_ORDER_KEY); sessionStorage.removeItem(ORDER_ATTEMPT_KEY); } catch (_) {}
+    orderAttemptId = '';
+  }
+  function pendingExpired() { return !!pendingOrder && Date.now() - pendingOrder.createdAt > 24 * 60 * 60 * 1000; }
+  function recoveryScreen(message = '') {
+    if (!pendingOrder) return;
+    cartObserver?.disconnect(); imageObserver?.disconnect();
+    const {payload, names} = pendingOrder;
+    const quantityList = payload.items.map(item => '<li>' + esc(item.quantity) + 'x ' + esc(names?.[item.productId] || 'Geladinho') + '</li>').join('');
+    const when = payload.orderKind === 'scheduled' ? 'Encomenda para ' + scheduledDateText(payload.scheduledFor) + ' (' + payload.scheduledFor.split('-').reverse().join('/') + ')' : 'Pronta entrega';
+    const expired = pendingExpired();
+    root.innerHTML = '<section class="hero"><h1>Confirmação pendente</h1><p>Não recebemos a resposta do seu pedido. Ele pode já estar registrado.</p></section><section class="panel confirmation"><h2>Pedido enviado</h2><p><b>' + esc(when) + '</b></p><ul class="pending-order-items">' + quantityList + '</ul><p>Para evitar pedidos em duplicidade, não altere as quantidades ou a data antes de recuperar esta confirmação. Vamos consultar ou reenviar somente o pedido original, com o mesmo identificador.</p>' + (message ? '<p class="notice" role="alert">' + esc(message) + '</p>' : '') + (expired ? '<p>Essa tentativa é antiga. Fale com a Gelatos Lelê antes de fazer outro pedido.</p>' : '<div class="checkout-actions"><button type="button" class="primary" data-action="recover-order"' + (submitting?' disabled':'') + '>' + (submitting?'Recuperando pedido…':'Recuperar confirmação') + '</button></div>') + '<p class="small">Se não conseguir confirmar, fale com a loja antes de repetir a compra.</p></section>' + catalogCredit() + customerWhatsAppButton();
+  }
+  async function resumePendingOrder() {
+    recoveryScreen();
+    // Do not rebuild/clamp the cart on resume; availability may already include
+    // the reservation created by this exact attempt.
+    const attempt = pendingOrder;
+    try { const fresh = await window.GelatosCloud.getCatalog(); if (pendingOrder === attempt && pendingOrder) { catalog = fresh; if (!submitting) recoveryScreen(); } } catch (_) {}
+  }
   function legacyCatalog() {
     try {
       const fragment = location.hash.replace(/^#c=/, '');
@@ -497,14 +533,17 @@
     }
   }
   function confirmation(result) {
+    const items = '<ul class="pending-order-items">' + (result.items || []).map(item => '<li>' + esc(num(item.quantity)) + 'x ' + esc(item.productName || 'Geladinho') + '</li>').join('') + '</ul>';
     const freight = num(result.freight) > 0 ? '<p>Frete: ' + money.format(num(result.freight)) + '</p>' : '';
     const scheduled = result.orderKind === 'scheduled';
-    const reservation = result.reservationExpiresAt ? '<p>Sua reserva fica ativa até ' + esc(new Date(result.reservationExpiresAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })) + '.</p>' : '';
-    const schedule = scheduled ? '<p><b>Encomenda para ' + esc(scheduledDateText(result.scheduledFor)) + '.</b></p>' : '';
+    const status = String(result.status || '').toLowerCase();
+    const inactive = ['expired','canceled','cancelled','cancelado','expirado','archived'].includes(status);
+    const reservation = !inactive && result.reservationExpiresAt ? '<p>Sua reserva fica ativa até ' + esc(new Date(result.reservationExpiresAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })) + '.</p>' : '';
+    const schedule = scheduled ? '<p><b>Encomenda para ' + esc(scheduledDateText(result.scheduledFor)) + ' (' + esc(String(result.scheduledFor || '').split('-').reverse().join('/')) + ').</b></p>' : '';
     const reserved = (result.items || []).reduce((sum, item) => sum + num(item.reservedQuantity ?? (scheduled ? 0 : item.quantity)), 0);
     const pending = (result.items || []).reduce((sum, item) => sum + num(item.pendingProductionQuantity ?? (scheduled ? item.quantity : 0)), 0);
-    const allocation = scheduled ? '<p><b>' + reserved + ' geladinho(s) já foram separados.</b>' + (pending > 0 ? '<br>' + pending + ' geladinho(s) ficaram programados para produção.' : '') + '</p>' : '';
-    root.innerHTML = '<section class="hero">' + managementBack() + '<h1>Pedido recebido</h1><p>' + (scheduled ? 'Recebemos sua encomenda e já separamos automaticamente tudo o que estava pronto.' : 'Recebemos seu pedido e reservamos os geladinhos selecionados temporariamente.') + '</p></section><section class="panel confirmation"><h2>Total: ' + money.format(num(result.total)) + '</h2><p>Pedido nº ' + esc(result.id || result.orderId || '—') + '. A Gelatos Lele confirmará os próximos passos pelo WhatsApp informado.</p>' + schedule + allocation + reservation + freight + '<div class="checkout-actions"><button class="primary" id="newOrder">Fazer outro pedido</button>' + orderWhatsAppButton(result) + '</div><p class="small">Se preferir, envie também esta cópia para o WhatsApp. O pedido já está registrado e o estoque já foi reservado.</p></section>' + catalogCredit() + customerWhatsAppButton();
+    const allocation = scheduled && !inactive ? '<p><b>' + reserved + ' geladinho(s) já foram separados.</b>' + (pending > 0 ? '<br>' + pending + ' geladinho(s) ficaram programados para produção.' : '') + '</p>' : '';
+    root.innerHTML = '<section class="hero">' + managementBack() + '<h1>' + (inactive?'Pedido localizado':'Pedido recebido') + '</h1><p>' + (inactive?'Este pedido já está registrado, mas a reserva não está mais ativa. Fale com a loja antes de repetir a compra.':scheduled ? 'Recebemos sua encomenda e já separamos automaticamente tudo o que estava pronto.' : 'Recebemos seu pedido e reservamos os geladinhos selecionados temporariamente.') + '</p></section><section class="panel confirmation"><h2>Total: ' + money.format(num(result.total)) + '</h2><p>Pedido nº ' + esc(result.id || result.orderId || '—') + '. A Gelatos Lele confirmará os próximos passos pelo WhatsApp informado.</p>' + schedule + items + allocation + reservation + freight + '<div class="checkout-actions"><button class="primary" id="newOrder">Fazer outro pedido</button>' + orderWhatsAppButton(result) + '</div><p class="small">Se preferir, envie também esta cópia para o WhatsApp. O pedido já está registrado.' + (inactive?' A reserva não está ativa.':' O estoque foi tratado conforme o pedido.') + '</p></section>' + catalogCredit() + customerWhatsAppButton();
     document.getElementById('newOrder')?.addEventListener('click', () => {
       orderAttemptId = '';
       checkoutError = '';
@@ -525,27 +564,52 @@
     render();
     jumpToCheckout();
   }
+  async function sendPendingOrder(recovering = false) {
+    if (submitting || !pendingOrder || pendingExpired()) return;
+    const attempt = pendingOrder;
+    submitting = true;
+    checkoutError = '';
+    if (recovering) recoveryScreen();
+    else {
+      const button = document.querySelector('#customerOrder button.primary');
+      if (button) { button.disabled = true; button.textContent = 'Confirmando pedido…'; }
+    }
+    try {
+      const saved = await window.GelatosCloud.placeCustomerOrder(attempt.payload);
+      if (!saved || !Array.isArray(saved.items) || !saved.items.length || !(saved.id || saved.orderId) || (saved.requestId && saved.requestId !== attempt.payload.requestId)) throw new Error('Resposta incompleta.');
+      if (!recovering && catalog) applyConfirmedStock(saved);
+      confirmation(saved);
+      clearPendingOrder();
+    } catch (error) {
+      // A definitive 400/404/409 reply on the *first* attempt is a business
+      // rejection from the worker. After a lost response we cannot rely on
+      // rejection alone to prove that a previous in-flight attempt never saved.
+      const definitivelyRejected = !recovering && [400,404,409].includes(Number(error?.status));
+      if (definitivelyRejected) {
+        clearPendingOrder();
+        checkoutError = error.message || 'Não foi possível confirmar o pedido.';
+        await loadCatalog(true);
+        jumpToCheckout();
+      } else {
+        submitting = false;
+        recoveryScreen(recovering ? 'Ainda não conseguimos recuperar a confirmação. Tente novamente com o mesmo pedido ou fale com a loja.' : 'A conexão foi interrompida durante a confirmação.');
+      }
+    } finally { submitting = false; }
+  }
   async function submitOrder() {
     if (submitting) return;
+    if (pendingOrder) { recoveryScreen(); return; }
     const result = orderTotals();
     const error = validateOrderDraft(result);
     if (error) { checkoutError = error; reviewing = false; render(); jumpToCheckout(); return; }
-    submitting = true;
-    checkoutError = '';
-    const button = document.querySelector('#customerOrder button.primary');
-    if (button) { button.disabled = true; button.textContent = 'Confirmando pedido…'; }
-    try {
-      const saved = await window.GelatosCloud.placeCustomerOrder({ requestId: orderAttemptId, clientId: customerClientId(), customer: draft.customer.trim(), phone: draft.phone.trim(), mode: draft.mode, zoneId: draft.zoneId, address: deliveryAddress(result), payment: draft.payment, orderKind: draft.orderKind, scheduledFor: isScheduled() ? draft.scheduledFor : '', items: result.selected.map(product => ({ productId: product.id, quantity: quantities[product.id] })) });
-      applyConfirmedStock(saved);
-      confirmation(saved);
-    } catch (error) {
-      if (button) { button.disabled = false; button.textContent = 'Confirmar pedido'; }
-      checkoutError = (error.message || 'Não foi possível confirmar o pedido.') + ' Confira o pedido e tente novamente somente se ele não estiver confirmado.';
-      await loadCatalog(true);
-      jumpToCheckout();
-    } finally { submitting = false; }
+    // Freeze exactly what the customer reviewed before sending. An ambiguous
+    // network error cannot turn a modified cart into another submission.
+    const payload = { requestId: orderAttemptId, clientId: customerClientId(), customer: draft.customer.trim(), phone: draft.phone.trim(), mode: draft.mode, zoneId: draft.zoneId, address: deliveryAddress(result), payment: draft.payment, orderKind: draft.orderKind, scheduledFor: isScheduled() ? draft.scheduledFor : '', items: result.selected.map(product => ({ productId: product.id, quantity: quantities[product.id] })) };
+    savePendingOrder({payload, names:Object.fromEntries(result.selected.map(product=>[product.id,product.name])), createdAt:Date.now()});
+    await sendPendingOrder(false);
   }
   async function loadCatalog(preserveDraft = false) {
+    if (pendingOrder) { await resumePendingOrder(); return; }
     root.innerHTML = '<section class="error"><b>Carregando cardápio…</b><br>Estamos conferindo os sabores disponíveis.</section>';
     try { start(await window.GelatosCloud.getCatalog(), preserveDraft); }
     catch (_) {
@@ -557,6 +621,8 @@
   document.addEventListener('click', event => {
     const action = event.target.closest('[data-action]')?.dataset.action;
     if (submitting) return;
+    if (action === 'recover-order') { sendPendingOrder(true); return; }
+    if (pendingOrder) return;
     if (action === 'jump-checkout') { syncDraft(document.getElementById('customerOrder')); jumpToCheckout(); return; }
     if (action === 'back-customer') {
       // O histórico pode apontar para WhatsApp, uma busca ou uma aba fechada.

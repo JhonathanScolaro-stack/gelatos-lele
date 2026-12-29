@@ -13,8 +13,8 @@ const mock=(session=true,cat=catalog)=>'window.GelatosCloud={hasSession:()=>'+se
  const browser=await chromium.launch({...(process.env.CHROMIUM_PATH ? {executablePath:process.env.CHROMIUM_PATH} : {}),headless:true,args:['--no-sandbox']});
  const c=await browser.newContext({viewport:{width:390,height:840},timezoneId:'America/Sao_Paulo'});const p=await c.newPage();await p.clock.setFixedTime(new Date('2026-12-28T15:00:00Z'));
  await p.goto(url);await p.locator('.app-shell').waitFor();await p.evaluate(()=>navigator.serviceWorker.ready);await p.waitForFunction(()=>Boolean(navigator.serviceWorker.controller));
- const keys=await p.evaluate(async()=>{const cache=await caches.open('gelatos-lele-company-v86-mobile');return (await cache.keys()).map(r=>new URL(r.url).pathname+new URL(r.url).search)});
- assert(keys.includes('/styles-v80.css?v=84'));assert(keys.includes('/customer-v80.css?v=82'));assert(keys.includes('/business-date.js?v=80'));assert(keys.includes('/customer.js?v=86'));assert(keys.includes('/customer-v86.css?v=86'));assert(keys.includes('/app-v18.js?v=85'));
+ const keys=await p.evaluate(async()=>{const cache=await caches.open('gelatos-lele-company-v87-mobile');return (await cache.keys()).map(r=>new URL(r.url).pathname+new URL(r.url).search)});
+ assert(keys.includes('/styles-v80.css?v=84'));assert(keys.includes('/customer-v80.css?v=82'));assert(keys.includes('/business-date.js?v=80'));assert(keys.includes('/customer.js?v=87'));assert(keys.includes('/customer-v86.css?v=86'));assert(keys.includes('/app-v18.js?v=85'));
  await c.setOffline(true);await p.reload();await p.locator('.app-shell').waitFor();assert.equal(await p.locator('#dashOrders').innerText(),'1');await p.goto(url+'/customer.html');await p.locator('.fulfillment-picker').waitFor();assert.match(await p.locator('.catalog-open-status').innerText(),/Aberto hoje/);console.log('PWA assets exactos em cache:',keys.length,'; gestão e cardápio reabertos offline com API fictícia.');
  await c.close();await browser.close();server.close();
 })().catch(e=>{console.error(e);process.exit(1)});

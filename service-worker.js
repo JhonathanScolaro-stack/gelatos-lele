@@ -1,4 +1,4 @@
-const CACHE = 'gelatos-lele-company-v86-mobile';
+const CACHE = 'gelatos-lele-company-v87-mobile';
 const ASSETS = [
   './',
   './index.html',
@@ -34,7 +34,7 @@ const ASSETS = [
   './customer-v80.css?v=82',
   './cloud-sync.js?v=62',
   './customer-v86.css?v=86',
-  './customer.js?v=86'
+  './customer.js?v=87'
 ];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
