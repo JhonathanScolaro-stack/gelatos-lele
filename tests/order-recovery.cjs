@@ -46,7 +46,7 @@ async function run(){
     assert.match(await L('.pending-order-items').innerText(),/2x Ninho com Nutella/);
     if(date)assert.match(await L('.confirmation').innerText(),new RegExp(date.split('-').reverse().join('/')));
     assert.equal(await page.evaluate(()=>sessionStorage.getItem('gelatos-lele-pending-order-v2')),null);
-    checks+=10;await L('#newOrder').click();if(scenario==='closed-after-save')await L('.catalog-pause').waitFor();else await L('.menu-header').waitFor();
+    checks+=10;await L('#newOrder').click();if(scenario==='closed-after-save'){await L('.catalog-open-status.is-closed').waitFor();assert.equal(await L('[data-menu-product]').count(),1);assert.equal(await L('#customerOrder').count(),0);}else await L('.menu-header').waitFor();
   }
   console.log('PASS',scenario);await context.close();
  }

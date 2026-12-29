@@ -17,7 +17,7 @@
   <link rel="stylesheet" href="customer-v68.css?v=70">
   <title>Cardápio Gelatos Lele</title>
   <link rel="stylesheet" href="customer-v80.css?v=82">
-  <link rel="stylesheet" href="customer-v86.css?v=86">
+  <link rel="stylesheet" href="customer-v86.css?v=89">
 </head>
 <body>
   <main id="customerApp"></main>
@@ -27,7 +27,7 @@
     // permaneçam presos aos arquivos de uma versão anterior do cardápio.
     if (!window.Capacitor?.isNativePlatform?.() && 'serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./service-worker.js?v=88').then(function (registration) {
+        navigator.serviceWorker.register('./service-worker.js?v=89').then(function (registration) {
           registration.update().catch(function () {});
           // Não recarregue a página sozinha: isso descartava formulário ou carrinho.
           // A próxima navegação usa os arquivos versionados mais recentes.
@@ -40,6 +40,6 @@
   <script src="business-date.js?v=80"></script>
   <script src="cloud-config.js?v=62"></script>
   <script src="cloud-sync.js?v=62"></script>
-  <script src="customer.js?v=87"></script>
+  <script src="customer.js?v=89"></script>
 </body>
 </html>

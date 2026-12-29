@@ -11,7 +11,7 @@ const log=s=>{notes.push(s);out.textContent=notes.join('\n')};
 const check=(value,label)=>{if(!value)throw Error(label);log('OK '+label)};
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 const wait=async fn=>{for(let i=0;i<100;i++){if(fn())return;await pause(50)}throw Error('Timeout')};
-const make=async(width,closed=false)=>{let f=document.createElement('iframe');f.width=width;f.src='customer.html?fixture=1'+(closed?'&closed=1':'')+'&w='+width;document.querySelector('#frames').append(f);await wait(()=>f.contentDocument?.querySelector(closed?'.catalog-pause':'.menu-header'));return f};
+const make=async(width,closed=false)=>{let f=document.createElement('iframe');f.width=width;f.src='customer.html?fixture=1'+(closed?'&closed=1':'')+'&w='+width;document.querySelector('#frames').append(f);await wait(()=>f.contentDocument?.querySelector(closed?'.catalog-open-status.is-closed':'.menu-header'));return f};
 const click=(d,s)=>{const x=d.querySelector(s);if(!x)throw Error('Elemento ausente '+s);x.click()};
 const fill=(d,s,v)=>{let x=d.querySelector(s);x.value=v;x.dispatchEvent(new x.ownerDocument.defaultView.Event('input',{bubbles:true}));if(x.tagName==='SELECT')x.dispatchEvent(new x.ownerDocument.defaultView.Event('change',{bubbles:true}))};
 const visible=(d,s)=>[...d.querySelectorAll(s)].filter(x=>x.getClientRects().length);

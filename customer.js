@@ -236,7 +236,7 @@
     if (catalog?.catalogAvailabilityMode === 'calendar') {
       const date = businessDate.dateKey(now);
       const open = Array.isArray(catalog.catalogOpenDates) && catalog.catalogOpenDates.includes(date);
-      return open ? { open: true, label: 'Aberto hoje', detail: 'Escolha seus sabores e envie o pedido.' } : { open: false, label: 'Estamos produzindo', detail: 'Hoje o cardápio está fechado para novos pedidos.' };
+      return open ? { open: true, label: 'Aberto hoje', detail: 'Escolha seus sabores e envie o pedido.' } : { open: false, label: 'Fechado hoje · Em produção', detail: 'Estamos preparando novos geladinhos. Confira nossos sabores normalmente.' };
     }
     const day = businessDate.weekday(now);
     const entry = catalog?.catalogHours?.[day] || catalog?.catalogHours?.[String(day)];
@@ -252,11 +252,7 @@
   function catalogIsOpen() { return catalogAvailability().open; }
   function availabilityBanner() {
     const status = catalogAvailability();
-    return '<section class="catalog-open-status ' + (status.open ? 'is-open' : 'is-closed') + '"><span aria-hidden="true">' + (status.open ? '●' : '○') + '</span><div><b>' + esc(status.label) + '</b><small>' + esc(status.detail) + '</small></div></section>';
-  }
-  function productionPauseScreen() {
-    const logo = imageSource(CATALOG_LOGO_ID) || DEFAULT_CATALOG_LOGO;
-    return '<section class="catalog-pause"><div class="catalog-pause-glow"></div>' + managementBack() + '<img class="catalog-pause-logo" data-menu-image="' + CATALOG_LOGO_ID + '" src="' + esc(logo) + '" alt="' + esc(catalog?.brand || 'Gelatos Lele') + '"><span class="catalog-pause-kicker">GELATOS LELE</span><h1>Estamos produzindo<br>coisas deliciosas.</h1><p>Hoje o cardápio está fechado para novos pedidos, porque estamos preparando os próximos sabores com todo cuidado.</p><section class="catalog-pause-note"><b>Quer deixar uma mensagem?</b><span>Chame a gente no WhatsApp e teremos prazer em ajudar.</span></section></section>' + catalogCredit() + customerWhatsAppButton();
+    return '<section role="status" class="catalog-open-status ' + (status.open ? 'is-open' : 'is-closed') + '"><span aria-hidden="true">' + (status.open ? '●' : '○') + '</span><div><b>' + esc(status.label) + '</b><small>' + esc(status.detail) + '</small></div></section>';
   }
   function scheduledMinDate() {
     return businessDate.addDays(businessDate.dateKey(), scheduledLeadDays());
@@ -411,6 +407,7 @@
     const maximum = scheduled ? 99 : available;
     const category = categoryForProduct(product);
     const closed = !catalogIsOpen();
+    if (closed) return '<article data-menu-product="' + esc(product.id) + '" data-search="' + esc(categorySlug([product.name, product.description, category.name].join(' '))) + '" class="product catalog-closed-product"><div class="product-open product-view">' + menuImage(product) + '<span class="product-copy"><span class="product-title"><b>' + esc(product.name) + '</b></span><span class="product-description">' + esc(product.description || 'Geladinho artesanal.') + '</span><span class="price">' + money.format(num(product.price)) + '</span></span></div></article>';
     return '<article data-menu-product="' + esc(product.id) + '" data-search="' + esc(categorySlug([product.name, product.description, category.name].join(' '))) + '" class="product ' + (soldOut ? 'sold-out' : '') + (closed ? ' catalog-closed-product' : '') + '"><button class="product-open" type="button" data-action="choose-product" data-product="' + esc(product.id) + '" aria-expanded="' + opened + '">' +
       menuImage(product) +
       '<span class="product-copy"><span class="product-title"><b>' + esc(product.name) + '</b>' + (chosen ? '<em>' + chosen + ' no pedido</em>' : '') + '</span><span class="product-type category-' + esc(categorySlug(category.id)) + '">' + esc(category.name) + '</span><span class="product-description">' + esc(product.description || 'Geladinho artesanal.') + '</span><span class="price">' + money.format(num(product.price)) + '</span><span class="availability ' + (soldOut ? 'unavailable' : '') + '">' + (scheduled ? 'Disponível por encomenda' : soldOut ? 'Esgotado no momento' : available + ' disponível(is)') + '</span></span><span class="product-arrow" aria-hidden="true">' + (opened ? '−' : '+') + '</span></button>' +
@@ -434,9 +431,10 @@
     return '<section class="catalog-type menu-section" data-menu-category="' + esc(group.category.id) + '"><h3 class="menu-section-title">' + esc(group.category.name) + '</h3><div class="product-list">' + group.products.map(productCard).join('') + '</div></section>';
   }
   function highlightMarkup(groups) {
-    const featured = groups.map(group => group.products.find(p => availability(p) > 0) || (isScheduled() ? group.products[0] : null)).filter(Boolean).slice(0,6);
+    const closed = !catalogIsOpen();
+    const featured = groups.map(group => group.products.find(p => availability(p) > 0) || (closed || isScheduled() ? group.products[0] : null)).filter(Boolean).slice(0,6);
     if (!featured.length) return '';
-    return '<section class="menu-highlights"><div class="menu-section-heading"><h2>Sabores para experimentar</h2><button type="button" data-action="jump-menu">Ver cardápio →</button></div><div class="highlight-rail">' + featured.map(product => '<button type="button" class="highlight-card" data-action="choose-highlight" data-product="' + esc(product.id) + '">' + menuImage(product) + '<span><b>' + esc(product.name) + '</b><strong>' + money.format(num(product.price)) + '</strong></span><span class="highlight-plus" aria-hidden="true">+</span></button>').join('') + '</div></section>';
+    return '<section class="menu-highlights"><div class="menu-section-heading"><h2>Sabores para experimentar</h2><button type="button" data-action="jump-menu">Ver cardápio →</button></div><div class="highlight-rail">' + featured.map(product => (closed ? '<article class="highlight-card">' : '<button type="button" class="highlight-card" data-action="choose-highlight" data-product="' + esc(product.id) + '">') + menuImage(product) + '<span><b>' + esc(product.name) + '</b><strong>' + money.format(num(product.price)) + '</strong></span>' + (closed ? '</article>' : '<span class="highlight-plus" aria-hidden="true">+</span></button>')).join('') + '</div></section>';
   }
   function applyMenuFilter() {
     const words = categorySlug(menuSearch).split('-').filter(Boolean);
@@ -455,7 +453,7 @@
     const message=root.querySelector('#menuEmpty');
     if (message) message.hidden=!!count;
     const landing=root.querySelector('.menu-landing');
-    if (landing) landing.hidden=Boolean(menuSearch);
+    if (landing) { landing.hidden=Boolean(menuSearch) && catalogIsOpen(); landing.classList.toggle('is-filtering-closed', Boolean(menuSearch) && !catalogIsOpen()); }
     const highlights=root.querySelector('.menu-highlights');
     if (highlights) highlights.hidden=!!(menuSearch || openCategoryId);
     root.querySelectorAll('[data-action="toggle-category"]').forEach(btn => btn.setAttribute('aria-pressed', String((btn.dataset.category || '')===openCategoryId)));
@@ -511,18 +509,18 @@
   function render() {
     cartObserver?.disconnect();
     imageObserver?.disconnect();
-    if (catalog?.catalogAvailabilityMode === 'calendar' && !catalogIsOpen()) { root.innerHTML = productionPauseScreen(); return; }
+    const closed = !catalogIsOpen();
     const result = orderTotals();
     const zones = deliveryZones();
     const modes = availableModes();
     const groups = catalogGroups();
     const products = groups.length ? groups.map(categoryCard).join('') : '<p class="empty">Nenhum sabor foi cadastrado no cardápio ainda.</p>';
     const logo = imageSource(CATALOG_LOGO_ID) || DEFAULT_CATALOG_LOGO;
-    root.innerHTML = '<header class="menu-header" id="menuTop"><div class="menu-brand"><img class="catalog-logo" data-menu-image="' + CATALOG_LOGO_ID + '" src="' + esc(logo) + '" alt="' + esc(catalog.brand || 'Gelatos Lele') + '"><span>' + esc(catalog.brand || 'Gelatos Lele') + '</span></div><div class="menu-header-actions">' + managementBack() + '<button type="button" class="menu-cart-button" data-action="jump-checkout" aria-label="Seu pedido, ' + result.quantity + ' itens"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 5h2l2.5 12h12l2-9H6"/><circle cx="9" cy="21" r="1"/><circle cx="18" cy="21" r="1"/></svg><b>' + result.quantity + '</b></button></div></header>' +
-      '<div class="menu-search-wrap"><label class="menu-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input type="search" id="menuSearch" aria-label="Buscar sabores" placeholder="Buscar sabores..." value="' + esc(menuSearch) + '"></label></div><div class="menu-landing"><section class="menu-welcome"><div><small>FEITO COM CARINHO</small><h1>Qual sabor vai adoçar seu dia?</h1><p>' + esc(catalog.intro || 'Confira nossos geladinhos artesanais.') + '</p><button type="button" class="menu-hero-action" data-action="jump-menu">Escolher sabores <span aria-hidden="true">→</span></button></div><div class="menu-hero-art" aria-hidden="true"><svg viewBox="0 0 150 150"><circle cx="75" cy="75" r="68" fill="#fff" opacity=".13"/><g transform="translate(75 75) rotate(-25) translate(-75 -75)"><rect x="47" y="17" width="56" height="105" rx="25" fill="#fff3f1" stroke="#fff" stroke-width="3"/><path d="M48 68h54v25c0 16-12 27-27 27S48 109 48 93z" fill="#d85e78"/><path d="M66 31c-8 4-12 12-12 22" stroke="#fff" stroke-width="6" fill="none" stroke-linecap="round"/><path d="M74 123v11M68 134h14" stroke="#fff" stroke-width="4" stroke-linecap="round"/></g><path d="M117 21v19m-9-9h18M24 95v12m-6-6h12" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg></div></section>' +
+    root.innerHTML = '<header class="menu-header" id="menuTop"><div class="menu-brand"><img class="catalog-logo" data-menu-image="' + CATALOG_LOGO_ID + '" src="' + esc(logo) + '" alt="' + esc(catalog.brand || 'Gelatos Lele') + '"><span>' + esc(catalog.brand || 'Gelatos Lele') + '</span></div><div class="menu-header-actions">'  + managementBack() + (closed ? '' : '<button type="button" class="menu-cart-button" data-action="jump-checkout" aria-label="Seu pedido, ' + result.quantity + ' itens"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 5h2l2.5 12h12l2-9H6"/><circle cx="9" cy="21" r="1"/><circle cx="18" cy="21" r="1"/></svg><b>' + result.quantity + '</b></button>') + '</div></header>' +
+      '<div class="menu-search-wrap"><label class="menu-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input type="search" id="menuSearch" aria-label="Buscar sabores" placeholder="Buscar sabores..." value="' + esc(menuSearch) + '"></label></div><div class="menu-landing"><section class="menu-welcome"><div><small>FEITO COM CARINHO</small><h1>Qual sabor vai adoçar seu dia?</h1><p>' + esc(catalog.intro || 'Confira nossos geladinhos artesanais.') + '</p><button type="button" class="menu-hero-action" data-action="jump-menu">' + (closed ? 'Ver sabores' : 'Escolher sabores') + ' <span aria-hidden="true">→</span></button></div><div class="menu-hero-art" aria-hidden="true"><svg viewBox="0 0 150 150"><circle cx="75" cy="75" r="68" fill="#fff" opacity=".13"/><g transform="translate(75 75) rotate(-25) translate(-75 -75)"><rect x="47" y="17" width="56" height="105" rx="25" fill="#fff3f1" stroke="#fff" stroke-width="3"/><path d="M48 68h54v25c0 16-12 27-27 27S48 109 48 93z" fill="#d85e78"/><path d="M66 31c-8 4-12 12-12 22" stroke="#fff" stroke-width="6" fill="none" stroke-linecap="round"/><path d="M74 123v11M68 134h14" stroke="#fff" stroke-width="4" stroke-linecap="round"/></g><path d="M117 21v19m-9-9h18M24 95v12m-6-6h12" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg></div></section>' +
       '<aside class="menu-status-column">' + availabilityBanner() + (catalog.address ? '<section class="notice menu-info"><b>Informações:</b><br>' + esc(catalog.address).replace(/\n/g, '<br>') + '</section>' : '') + (businessWhatsAppNumber() ? '<a class="menu-contact" href="' + esc(personalWhatsAppHref(businessWhatsAppNumber(), 'Olá! Vim pelo cardápio da Gelatos Lele.').href) + '" rel="noopener" target="' + personalWhatsAppHref(businessWhatsAppNumber(), '').target + '"><b>Ficou com alguma dúvida?</b><span>Fale com a Gelatos Lelê no WhatsApp →</span></a>' : '') + '</aside></div>' +
-      fulfillmentChooser() + highlightMarkup(groups) + '<section class="products" id="menuCatalog"><div class="catalog-heading"><div><h2>' + (isScheduled() ? 'Cardápio para encomenda' : 'Cardápio') + '</h2><span>' + (isScheduled() ? 'Escolha os sabores para a data desejada.' : 'Toque em um sabor para escolher a quantidade.') + '</span></div><button type="button" class="catalog-refresh" data-action="refresh-catalog">Atualizar disponibilidade</button></div>' + '<div class="menu-catalog-body">' + categoryNav(groups) + '<div class="menu-sections">' + products + '<p class="empty" id="menuEmpty" hidden>Nenhum sabor encontrado. Experimente outra busca ou categoria.</p></div></div></section>' +
-      (reviewing ? reviewForm(result) : orderForm(result, zones, modes)) + catalogCredit() + mobileCart(result) + customerWhatsAppButton();
+      (closed ? '' : fulfillmentChooser()) + highlightMarkup(groups) + '<section class="products" id="menuCatalog"><div class="catalog-heading"><div><h2>' + (!closed && isScheduled() ? 'Cardápio para encomenda' : 'Cardápio') + '</h2><span>' + (closed ? 'Confira nossos sabores; pedidos voltam no próximo atendimento.' : isScheduled() ? 'Escolha os sabores para a data desejada.' : 'Toque em um sabor para escolher a quantidade.') + '</span></div><button type="button" class="catalog-refresh" data-action="refresh-catalog">Atualizar disponibilidade</button></div>' + '<div class="menu-catalog-body">' + categoryNav(groups) + '<div class="menu-sections">' + products + '<p class="empty" id="menuEmpty" hidden>Nenhum sabor encontrado. Experimente outra busca ou categoria.</p></div></div></section>' +
+      (closed ? '' : reviewing ? reviewForm(result) : orderForm(result, zones, modes)) + catalogCredit() + (closed ? '' : mobileCart(result)) + customerWhatsAppButton();
     applyMenuFilter();
     watchCatalogImages();
     const bar = root.querySelector('.mobile-cart');
@@ -704,7 +702,7 @@
     }
     if (action === 'edit-checkout') { reviewing = false; render(); return; }
     const button = event.target.closest('[data-change]');
-    if (!button || !catalog) return;
+    if (!button || !catalog || !catalogIsOpen()) return;
     syncDraft(document.getElementById('customerOrder'));
     const [id, change] = button.dataset.change.split(':');
     const product = catalog.products.find(item => String(item.id) === String(id));
