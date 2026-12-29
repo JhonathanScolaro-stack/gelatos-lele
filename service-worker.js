@@ -1,4 +1,4 @@
-const CACHE = 'gelatos-lele-company-v87-mobile';
+const CACHE = 'gelatos-lele-company-v88-mobile';
 const ASSETS = [
   './',
   './index.html',
@@ -20,7 +20,7 @@ const ASSETS = [
   './business-date.js?v=80',
   './cloud-config.js?v=62',
   './cloud-sync.js?v=75',
-  './app-v18.js?v=85',
+  './app-v18.js?v=88',
   './customer.css?v=59',
   './customer-v31.css?v=59',
   './customer-v32.css?v=59',

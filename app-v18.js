@@ -1147,14 +1147,15 @@
     if (state.screen.startsWith('settings-')) return settingsScreen();
     return homeScreen();
   }
-  function manualOrderProducts() {
-    return data.recipes.filter(recipe => recipe.active !== false).map(recipe => {
+  function manualOrderProducts(orderKind = 'ready') {
+    // A visibilidade no cardapio publico nao limita encomendas internas.
+    return data.recipes.filter(recipe => orderKind === 'scheduled' || recipe.active !== false).map(recipe => {
       const produced = ready()[recipe.id];
       return {
         ...recipe,
         id: recipe.id,
         quantity: n(produced?.quantity),
-        saleUnitPrice: n(produced?.saleUnitPrice || recipe.saleUnitPrice)
+        saleUnitPrice: n(orderKind === 'scheduled' ? recipe.saleUnitPrice : (produced?.saleUnitPrice || recipe.saleUnitPrice))
       };
     }).sort((left, right) => {
       const leftCategory = categoryFor(left).name;
@@ -1184,13 +1185,13 @@
   function manualOrderOptions(selected, orderKind = 'ready') {
     const grouped = productCategories().map(category => ({
       category,
-      products: manualOrderProducts().filter(product => categoryFor(product).id === category.id)
+      products: manualOrderProducts(orderKind).filter(product => categoryFor(product).id === category.id)
     })).filter(group => group.products.length);
     const option = product => {
       const available = n(product.quantity) > 0;
       const chosen = String(product.id) === String(selected);
       const scheduled = orderKind === 'scheduled';
-      const label = product.name + ' · ' + (scheduled ? 'encomenda' : available ? qtyText(product.quantity) + ' un. em estoque' : 'esgotado') + ' · ' + money(product.saleUnitPrice);
+      const label = product.name + ' · ' + (scheduled ? (available ? qtyText(product.quantity) + ' un. prontas' : 'sem estoque · produzir') + (product.active === false ? ' · oculto no cardápio' : '') : available ? qtyText(product.quantity) + ' un. em estoque' : 'esgotado') + ' · ' + money(product.saleUnitPrice);
       return '<option value="' + esc(product.id) + '"' + (chosen ? ' selected' : '') + (scheduled || available ? '' : ' disabled') + '>' + esc(label) + '</option>';
     };
     return '<option value="">Selecione</option>' + grouped.map(group => '<optgroup label="' + esc(group.category.name) + '">' + group.products.map(option).join('') + '</optgroup>').join('');
@@ -1589,7 +1590,7 @@
     const dateField = scheduled
       ? field('Data desejada para a encomenda', '<input name="scheduledFor" required type="date" min="' + scheduledMinDate() + '" value="' + esc(draft.scheduledFor || scheduledMinDate()) + '">', 'A data precisa ter pelo menos ' + scheduledLeadDays() + ' dias para o preparo.')
       : field('Vencimento / data esperada', '<input name="dueDate" type="date" value="' + esc(draft.dueDate || today()) + '">', 'É a data usada para avisar que o pedido ainda não foi pago.');
-    const itemText = (scheduled ? 'Todos os sabores ativos aparecem organizados por categoria. Ao salvar, o app separa automaticamente o que já existe no estoque e deixa somente o saldo faltante pendente de produção.' : 'Todos os sabores ativos do cardápio aparecem organizados por categoria. Os esgotados ficam visíveis, mas não podem ser selecionados.') + ' Se conceder desconto, informe em “Desc./un.” somente na linha daquele sabor.';
+    const itemText = (scheduled ? 'Todos os sabores cadastrados podem ser encomendados, mesmo sem estoque ou ocultos do cardápio. Ao salvar, o app separa o que já está pronto e programa somente o restante.' : 'Todos os sabores ativos do cardápio aparecem organizados por categoria. Os esgotados ficam visíveis, mas não podem ser selecionados.') + ' Se conceder desconto, informe em “Desc./un.” somente na linha daquele sabor.';
     return '<section class="screen active">' + heading('Controle de pedidos', 'Novo pedido', 'Registre uma venda feita por telefone, WhatsApp ou presencialmente — inclusive encomendas de clientes que não usam o link.') + '<form id="orderForm" class="panel form-panel"><input type="hidden" name="orderKind" value="' + (scheduled ? 'scheduled' : 'ready') + '"><h2>Dados do cliente</h2><div class="form-grid two">' +
       field('Nome do cliente', '<input name="customer" required value="' + esc(draft.customer) + '" placeholder="Ex.: Maria">') +
       field('WhatsApp', '<input name="phone" inputmode="tel" value="' + esc(draft.phone) + '" placeholder="Ex.: 11999999999">') +
@@ -1618,7 +1619,7 @@
       field('Forma de pagamento', '<select name="payment">' + METHODS.map(method => '<option' + (draft.payment === method ? ' selected' : '') + '>' + method + '</option>').join('') + '</select>') +
       dateField +
       field('Data do pedido', '<input name="date" type="date" value="' + esc(draft.date) + '">') +
-      '</div><div class="section-line"><div><h3>Itens</h3><p>' + (scheduled ? 'Você pode incluir qualquer sabor ativo. Os que já estiverem prontos serão separados ao salvar; os demais ficam pendentes de produção.' : 'A situação do pedido continua paga, aguardando aprovação ou aguardando pagamento, conforme a situação original.') + '</p></div></div><div class="line-list">' + orderLinesMarkup() + '</div><button type="button" class="outline full" data-action="add-order-line">+ Adicionar outro geladinho</button><section class="order-fulfillment"><h3>Entrega ou retirada</h3>' + orderFulfillmentFields(draft) + '</section>' + orderTotalMarkup(draft) + '<div class="button-row"><button class="primary">Salvar alterações</button><button class="outline" type="button" data-route="orders:history">Cancelar</button></div></form></section>';
+      '</div><div class="section-line"><div><h3>Itens</h3><p>' + (scheduled ? 'Você pode incluir qualquer sabor cadastrado, mesmo sem estoque. Os que já estiverem prontos serão separados ao salvar; os demais ficam pendentes de produção.' : 'A situação do pedido continua paga, aguardando aprovação ou aguardando pagamento, conforme a situação original.') + '</p></div></div><div class="line-list">' + orderLinesMarkup() + '</div><button type="button" class="outline full" data-action="add-order-line">+ Adicionar outro geladinho</button><section class="order-fulfillment"><h3>Entrega ou retirada</h3>' + orderFulfillmentFields(draft) + '</section>' + orderTotalMarkup(draft) + '<div class="button-row"><button class="primary">Salvar alterações</button><button class="outline" type="button" data-route="orders:history">Cancelar</button></div></form></section>';
   }
   // Revenda começa com o modelo mais simples e seguro: a revendedora compra
   // o lote, o estoque sai na hora e o valor entra em contas a receber. A
@@ -2654,7 +2655,7 @@
     let revenue = 0, cost = 0, reservedQuantity = 0, pendingQuantity = 0;
     const resultLines = lines.map(line => {
       const recipe = recipeById()[line.productId];
-      if (!recipe || recipe.active === false || !(n(line.quantity) > 0)) throw new Error('Um sabor da encomenda não está mais disponível no cardápio.');
+      if (!recipe || !(n(line.quantity) > 0)) throw new Error('Um sabor da encomenda não está mais cadastrado.');
       const quantity = qty(line.quantity);
       const saleUnitPrice = n(line.saleUnitPrice || recipe.saleUnitPrice);
       const grossTotal = round(quantity * saleUnitPrice);
@@ -4287,15 +4288,15 @@
       if (nextKind === 'ready') {
         let removed = false;
         state.orderLines.forEach(line => {
-          if (line.productId && !(n(ready()[line.productId]?.quantity) > 0)) { line.productId = ''; removed = true; }
+          if (line.productId && (!(n(ready()[line.productId]?.quantity) > 0) || recipeById()[line.productId]?.active === false)) { line.productId = ''; removed = true; }
         });
-        if (removed) toast('Itens sem estoque foram removidos ao voltar para pronta entrega.');
+        if (removed) toast('Itens sem estoque ou ocultos do cardápio foram removidos ao voltar para pronta entrega.');
       }
       render({ preserveScroll: true });
       return;
     }
     if (action === 'add-order-line') { rememberOrderDraft(); state.orderLines.push({ productId: '', quantity: 1, discountPerUnit: 0 }); render({ preserveScroll: true }); return; }
-    if (action === 'remove-order-line') { state.orderLines.splice(n(actionNode.dataset.index), 1); if (!state.orderLines.length) state.orderLines.push({ productId: '', quantity: 1, discountPerUnit: 0 }); render(); return; }
+    if (action === 'remove-order-line') { rememberOrderDraft(); state.orderLines.splice(n(actionNode.dataset.index), 1); if (!state.orderLines.length) state.orderLines.push({ productId: '', quantity: 1, discountPerUnit: 0 }); render(); return; }
     if (action === 'new-reseller') { state.editReseller = ''; state.screen = 'resale-people-edit'; render(); return; }
     if (action === 'edit-reseller') { if (resellerById()[id]) { state.editReseller = id; state.screen = 'resale-people-edit'; render(); } return; }
     if (action === 'delete-reseller') { deleteReseller(id); return; }
