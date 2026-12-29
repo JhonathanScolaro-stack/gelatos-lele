@@ -53,6 +53,8 @@
   let quantities = {};
   let selectedProductId = '';
   let openCategoryId = '';
+  let menuSearch = '';
+  let imageObserver = null;
   let reviewing = false;
   let submitting = false;
   let checkoutError = '';
@@ -122,10 +124,46 @@
         publicImages[meta.id] = String(source);
         writeCachedImage(meta.id, meta.token, String(source));
       });
-      render();
+      hydrateCatalogImages();
     }).catch(() => {
       // Foto indisponível nunca impede o cliente de consultar estoque ou pedir.
     }).finally(() => missing.forEach(id => pendingPublicImages.delete(id)));
+  }
+  function menuImage(product) {
+    const source = imageSource(product.id);
+    return '<span class="menu-photo" data-menu-image="' + esc(product.id) + '">' + (source ? '<img loading="lazy" src="' + esc(source) + '" alt="' + esc(product.name) + '">' : '<span class="image-placeholder" aria-hidden="true">❄</span>') + '</span>';
+  }
+  function hydrateCatalogImages() {
+    root.querySelectorAll('[data-menu-image]').forEach(node => {
+      const id = node.dataset.menuImage;
+      const src = imageSource(id);
+      if (!src) return;
+      if (id === CATALOG_LOGO_ID) {
+        if (node.getAttribute('src') !== src) node.src = src;
+        return;
+      }
+      if (node.querySelector('img')) return;
+      const img = document.createElement('img');
+      img.src = src; img.loading = 'lazy';
+      img.alt = catalog.products.find(p => String(p.id) === id)?.name || '';
+      node.replaceChildren(img);
+    });
+  }
+  function watchCatalogImages() {
+    imageObserver?.disconnect();
+    const nodes = [...root.querySelectorAll('.menu-photo[data-menu-image]')];
+    if (!('IntersectionObserver' in window)) return;
+    imageObserver = new IntersectionObserver(entries => {
+      const ids = [];
+      entries.forEach(entry => {
+        if (!entry.isIntersecting) return;
+        imageObserver.unobserve(entry.target);
+        ids.push(entry.target.dataset.menuImage);
+      });
+      // Only visible or about-to-be-visible products; never fetch the full catalog.
+      if (ids.length) loadCatalogImages(ids);
+    }, { rootMargin: '80px', threshold: 0 });
+    nodes.forEach(node => imageObserver.observe(node));
   }
   function start(nextCatalog, preserveDraft = false) {
     const previousQuantities = quantities;
@@ -146,12 +184,13 @@
     }
     selectedProductId = '';
     openCategoryId = '';
+    if (!preserveDraft) menuSearch = '';
     reviewing = false;
     publicImages = Object.create(null);
     pendingPublicImages = new Set();
     render();
-    // A logo é leve e é buscada separadamente; estoque e preço nunca ficam em
-    // cache. Fotos de sabores só são solicitadas ao abrir sua categoria.
+    // A logo é buscada separadamente; estoque e preço nunca ficam em cache.
+    // Fotos são buscadas conforme entram na região visível.
     loadCatalogImages([CATALOG_LOGO_ID]);
   }
   function availableModes() { return String(catalog?.deliveryModes || 'Retirada,Entrega').split(',').map(mode => mode.trim()).filter(Boolean); }
@@ -181,7 +220,7 @@
   }
   function productionPauseScreen() {
     const logo = imageSource(CATALOG_LOGO_ID) || DEFAULT_CATALOG_LOGO;
-    return '<section class="catalog-pause"><div class="catalog-pause-glow"></div>' + managementBack() + '<img class="catalog-pause-logo" src="' + esc(logo) + '" alt="' + esc(catalog?.brand || 'Gelatos Lele') + '"><span class="catalog-pause-kicker">GELATOS LELE</span><h1>Estamos produzindo<br>coisas deliciosas.</h1><p>Hoje o cardápio está fechado para novos pedidos, porque estamos preparando os próximos sabores com todo cuidado.</p><section class="catalog-pause-note"><b>Quer deixar uma mensagem?</b><span>Chame a gente no WhatsApp e teremos prazer em ajudar.</span></section></section>' + catalogCredit() + customerWhatsAppButton();
+    return '<section class="catalog-pause"><div class="catalog-pause-glow"></div>' + managementBack() + '<img class="catalog-pause-logo" data-menu-image="' + CATALOG_LOGO_ID + '" src="' + esc(logo) + '" alt="' + esc(catalog?.brand || 'Gelatos Lele') + '"><span class="catalog-pause-kicker">GELATOS LELE</span><h1>Estamos produzindo<br>coisas deliciosas.</h1><p>Hoje o cardápio está fechado para novos pedidos, porque estamos preparando os próximos sabores com todo cuidado.</p><section class="catalog-pause-note"><b>Quer deixar uma mensagem?</b><span>Chame a gente no WhatsApp e teremos prazer em ajudar.</span></section></section>' + catalogCredit() + customerWhatsAppButton();
   }
   function scheduledMinDate() {
     return businessDate.addDays(businessDate.dateKey(), scheduledLeadDays());
@@ -336,9 +375,9 @@
     const maximum = scheduled ? 99 : available;
     const category = categoryForProduct(product);
     const closed = !catalogIsOpen();
-    return '<article class="product ' + (soldOut ? 'sold-out' : '') + (closed ? ' catalog-closed-product' : '') + '"><button class="product-open" type="button" data-action="choose-product" data-product="' + esc(product.id) + '" aria-expanded="' + opened + '">' +
-      (imageSource(product.id) ? '<img src="' + esc(imageSource(product.id)) + '" alt="' + esc(product.name) + '">' : '<div class="image-placeholder" aria-hidden="true"></div>') +
-      '<span class="product-copy"><span class="product-title"><b>' + esc(product.name) + '</b>' + (chosen ? '<em>' + chosen + ' no pedido</em>' : '') + '</span><span class="product-type category-' + esc(categorySlug(category.id)) + '">' + esc(category.name) + '</span><span class="product-description">' + esc(product.description || 'Geladinho artesanal.') + '</span><span class="price">' + money.format(num(product.price)) + '</span><span class="availability ' + (soldOut ? 'unavailable' : '') + '">' + (scheduled ? 'Disponível por encomenda' : soldOut ? 'Esgotado no momento' : available + ' disponível(is)') + '</span></span><span class="product-arrow" aria-hidden="true">›</span></button>' +
+    return '<article data-menu-product="' + esc(product.id) + '" data-search="' + esc(categorySlug([product.name, product.description, category.name].join(' '))) + '" class="product ' + (soldOut ? 'sold-out' : '') + (closed ? ' catalog-closed-product' : '') + '"><button class="product-open" type="button" data-action="choose-product" data-product="' + esc(product.id) + '" aria-expanded="' + opened + '">' +
+      menuImage(product) +
+      '<span class="product-copy"><span class="product-title"><b>' + esc(product.name) + '</b>' + (chosen ? '<em>' + chosen + ' no pedido</em>' : '') + '</span><span class="product-type category-' + esc(categorySlug(category.id)) + '">' + esc(category.name) + '</span><span class="product-description">' + esc(product.description || 'Geladinho artesanal.') + '</span><span class="price">' + money.format(num(product.price)) + '</span><span class="availability ' + (soldOut ? 'unavailable' : '') + '">' + (scheduled ? 'Disponível por encomenda' : soldOut ? 'Esgotado no momento' : available + ' disponível(is)') + '</span></span><span class="product-arrow" aria-hidden="true">' + (opened ? '−' : '+') + '</span></button>' +
       (opened ? '<section class="product-picker"><b>' + (closed ? 'Pedidos fechados neste horário.' : soldOut ? 'Este sabor está esgotado.' : 'Quantos você quer?') + '</b>' + (closed ? '<span>Confira o horário de atendimento no topo do cardápio.</span>' : soldOut ? '<span>Acompanhe o cardápio; ele volta a ficar disponível assim que houver produção.</span>' : '<div class="quantity"><button type="button" data-change="' + esc(product.id) + ':-1" aria-label="Diminuir ' + esc(product.name) + '"' + (chosen ? '' : ' disabled') + '>−</button><strong>' + chosen + '</strong><button type="button" data-change="' + esc(product.id) + ':1" aria-label="Aumentar ' + esc(product.name) + '"' + (chosen >= maximum ? ' disabled' : '') + '>+</button><small>' + (scheduled ? 'A Gelatos Lele confirmará a disponibilidade para a data escolhida.' : 'Máximo disponível: ' + available) + '</small></div>') + '<button type="button" class="picker-back" data-action="close-product">← Voltar aos sabores</button></section>' : '') +
       '</article>';
   }
@@ -352,10 +391,38 @@
     if (/gourmet|premium|especial/.test(id)) return '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.35 4.65L18 9l-4.65 1.35L12 15l-1.35-4.65L6 9l4.65-1.35z"/><path d="m18.5 15 .65 2.35 2.35.65-2.35.65-.65 2.35-.65-2.35-2.35-.65 2.35-.65z"/></svg>';
     return '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12V5a2 2 0 0 1 2-2h7l8 9-8 9H6a2 2 0 0 1-2-2z"/><circle cx="9" cy="8" r="1"/></svg>';
   }
+  function categoryNav(groups) {
+    return '<nav class="menu-categories" aria-label="Categorias do cardápio"><button type="button" data-action="toggle-category" data-category="" aria-pressed="' + !openCategoryId + '">Todos</button>' + groups.map(group => '<button type="button" data-action="toggle-category" data-category="' + esc(group.category.id) + '" aria-pressed="' + (openCategoryId === group.category.id) + '">' + categoryGlyph(group.category) + '<span>' + esc(group.category.name) + '</span></button>').join('') + '</nav>';
+  }
   function categoryCard(group) {
-    const opened = String(openCategoryId) === String(group.category.id);
-    const count = group.products.length;
-    return '<section class="catalog-type category-card-' + esc(categorySlug(group.category.id || group.category.name)) + ' ' + (opened ? 'is-open' : '') + '"><button type="button" class="catalog-type-heading catalog-category-toggle" data-action="toggle-category" data-category="' + esc(group.category.id) + '" aria-expanded="' + opened + '"><span class="catalog-category-icon">' + categoryGlyph(group.category) + '</span><span class="catalog-category-copy"><b>' + esc(group.category.name) + '</b><small>' + count + (count === 1 ? ' sabor disponível no cardápio' : ' sabores disponíveis no cardápio') + '</small></span><span class="catalog-category-action">' + (opened ? 'Fechar' : 'Ver sabores') + ' <i aria-hidden="true">⌄</i></span></button><div class="product-list"' + (opened ? '' : ' hidden') + '>' + group.products.map(productCard).join('') + '</div></section>';
+    return '<section class="catalog-type menu-section" data-menu-category="' + esc(group.category.id) + '"><h3 class="menu-section-title">' + esc(group.category.name) + '</h3><div class="product-list">' + group.products.map(productCard).join('') + '</div></section>';
+  }
+  function highlightMarkup(groups) {
+    const featured = groups.map(group => group.products.find(p => availability(p) > 0) || (isScheduled() ? group.products[0] : null)).filter(Boolean).slice(0,6);
+    if (!featured.length) return '';
+    return '<section class="menu-highlights"><div class="menu-section-heading"><h2>Sabores para experimentar</h2><button type="button" data-action="jump-menu">Ver cardápio →</button></div><div class="highlight-rail">' + featured.map(product => '<button type="button" class="highlight-card" data-action="choose-highlight" data-product="' + esc(product.id) + '">' + menuImage(product) + '<span><b>' + esc(product.name) + '</b><strong>' + money.format(num(product.price)) + '</strong></span><span class="highlight-plus" aria-hidden="true">+</span></button>').join('') + '</div></section>';
+  }
+  function applyMenuFilter() {
+    const words = categorySlug(menuSearch).split('-').filter(Boolean);
+    let count = 0;
+    root.querySelectorAll('.menu-section').forEach(section => {
+      const inCategory = !openCategoryId || section.dataset.menuCategory === openCategoryId;
+      let matches=0;
+      section.querySelectorAll('[data-menu-product]').forEach(card => {
+        const visible=inCategory && words.every(word => card.dataset.search.includes(word));
+        card.hidden=!visible;
+        if (visible) matches++;
+      });
+      section.hidden=matches===0;
+      count+=matches;
+    });
+    const message=root.querySelector('#menuEmpty');
+    if (message) message.hidden=!!count;
+    const landing=root.querySelector('.menu-landing');
+    if (landing) landing.hidden=Boolean(menuSearch);
+    const highlights=root.querySelector('.menu-highlights');
+    if (highlights) highlights.hidden=!!(menuSearch || openCategoryId);
+    root.querySelectorAll('[data-action="toggle-category"]').forEach(btn => btn.setAttribute('aria-pressed', String((btn.dataset.category || '')===openCategoryId)));
   }
   function fulfillmentChooser() {
     const ready = !isScheduled();
@@ -407,6 +474,7 @@
   }
   function render() {
     cartObserver?.disconnect();
+    imageObserver?.disconnect();
     if (catalog?.catalogAvailabilityMode === 'calendar' && !catalogIsOpen()) { root.innerHTML = productionPauseScreen(); return; }
     const result = orderTotals();
     const zones = deliveryZones();
@@ -414,10 +482,13 @@
     const groups = catalogGroups();
     const products = groups.length ? groups.map(categoryCard).join('') : '<p class="empty">Nenhum sabor foi cadastrado no cardápio ainda.</p>';
     const logo = imageSource(CATALOG_LOGO_ID) || DEFAULT_CATALOG_LOGO;
-    root.innerHTML = '<section class="hero">' + managementBack() + '<img class="catalog-logo" src="' + esc(logo) + '" alt="' + esc(catalog.brand || 'Gelatos Lele') + '"><h1 class="catalog-brand-name">' + esc(catalog.brand || 'Gelatos Lele') + '</h1><p>' + esc(catalog.intro || 'Confira os sabores disponíveis.') + '</p></section>' + availabilityBanner() +
-      (catalog.address ? '<section class="notice"><b>Informações:</b><br>' + esc(catalog.address).replace(/\n/g, '<br>') + '</section>' : '') +
-      fulfillmentChooser() + '<section class="products"><div class="catalog-heading"><div><h2>' + (isScheduled() ? 'Cardápio para encomenda' : 'Cardápio pronta entrega') + '</h2><span>' + (isScheduled() ? 'Escolha sabores para a data desejada. A produção será confirmada pela Gelatos Lele.' : 'Escolha por tipo e toque em um sabor para informar a quantidade.') + '</span></div><button type="button" class="catalog-refresh" data-action="refresh-catalog">Atualizar disponibilidade</button></div>' + products + '</section>' +
+    root.innerHTML = '<header class="menu-header" id="menuTop"><div class="menu-brand"><img class="catalog-logo" data-menu-image="' + CATALOG_LOGO_ID + '" src="' + esc(logo) + '" alt="' + esc(catalog.brand || 'Gelatos Lele') + '"><span>' + esc(catalog.brand || 'Gelatos Lele') + '</span></div><div class="menu-header-actions">' + managementBack() + '<button type="button" class="menu-cart-button" data-action="jump-checkout" aria-label="Seu pedido, ' + result.quantity + ' itens"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 5h2l2.5 12h12l2-9H6"/><circle cx="9" cy="21" r="1"/><circle cx="18" cy="21" r="1"/></svg><b>' + result.quantity + '</b></button></div></header>' +
+      '<div class="menu-search-wrap"><label class="menu-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input type="search" id="menuSearch" aria-label="Buscar sabores" placeholder="Buscar sabores..." value="' + esc(menuSearch) + '"></label></div><div class="menu-landing"><section class="menu-welcome"><div><small>FEITO COM CARINHO</small><h1>Qual sabor vai adoçar seu dia?</h1><p>' + esc(catalog.intro || 'Confira nossos geladinhos artesanais.') + '</p><button type="button" class="menu-hero-action" data-action="jump-menu">Escolher sabores <span aria-hidden="true">→</span></button></div><div class="menu-hero-art" aria-hidden="true"><svg viewBox="0 0 150 150"><circle cx="75" cy="75" r="68" fill="#fff" opacity=".13"/><g transform="translate(75 75) rotate(-25) translate(-75 -75)"><rect x="47" y="17" width="56" height="105" rx="25" fill="#fff3f1" stroke="#fff" stroke-width="3"/><path d="M48 68h54v25c0 16-12 27-27 27S48 109 48 93z" fill="#d85e78"/><path d="M66 31c-8 4-12 12-12 22" stroke="#fff" stroke-width="6" fill="none" stroke-linecap="round"/><path d="M74 123v11M68 134h14" stroke="#fff" stroke-width="4" stroke-linecap="round"/></g><path d="M117 21v19m-9-9h18M24 95v12m-6-6h12" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg></div></section>' +
+      '<aside class="menu-status-column">' + availabilityBanner() + (catalog.address ? '<section class="notice menu-info"><b>Informações:</b><br>' + esc(catalog.address).replace(/\n/g, '<br>') + '</section>' : '') + (businessWhatsAppNumber() ? '<a class="menu-contact" href="' + esc(personalWhatsAppHref(businessWhatsAppNumber(), 'Olá! Vim pelo cardápio da Gelatos Lele.').href) + '" rel="noopener" target="' + personalWhatsAppHref(businessWhatsAppNumber(), '').target + '"><b>Ficou com alguma dúvida?</b><span>Fale com a Gelatos Lelê no WhatsApp →</span></a>' : '') + '</aside></div>' +
+      fulfillmentChooser() + highlightMarkup(groups) + '<section class="products" id="menuCatalog"><div class="catalog-heading"><div><h2>' + (isScheduled() ? 'Cardápio para encomenda' : 'Cardápio') + '</h2><span>' + (isScheduled() ? 'Escolha os sabores para a data desejada.' : 'Toque em um sabor para escolher a quantidade.') + '</span></div><button type="button" class="catalog-refresh" data-action="refresh-catalog">Atualizar disponibilidade</button></div>' + '<div class="menu-catalog-body">' + categoryNav(groups) + '<div class="menu-sections">' + products + '<p class="empty" id="menuEmpty" hidden>Nenhum sabor encontrado. Experimente outra busca ou categoria.</p></div></div></section>' +
       (reviewing ? reviewForm(result) : orderForm(result, zones, modes)) + catalogCredit() + mobileCart(result) + customerWhatsAppButton();
+    applyMenuFilter();
+    watchCatalogImages();
     const bar = root.querySelector('.mobile-cart');
     const form = document.getElementById('customerOrder');
     if (bar && form && 'IntersectionObserver' in window) {
@@ -544,17 +615,25 @@
       render();
       return;
     }
-    if (action === 'toggle-category') {
+    if (action === 'jump-menu') { document.getElementById('menuCatalog')?.scrollIntoView({block:'start',behavior:'smooth'}); return; }
+    if (action === 'choose-highlight') {
+      if (!catalogIsOpen()) { alert('O cardápio está fechado para pedidos agora.'); return; }
       syncDraft(document.getElementById('customerOrder'));
-      const id = event.target.closest('[data-category]')?.dataset.category;
-      openCategoryId = String(openCategoryId) === String(id) ? '' : String(id || '');
-      selectedProductId = '';
+      const id = event.target.closest('[data-product]')?.dataset.product;
+      const product = catalog.products.find(p => String(p.id) === String(id));
+      if (!product) return;
+      menuSearch = '';
+      openCategoryId = categoryForProduct(product).id;
+      selectedProductId = id;
       reviewing = false;
       render();
-      if (openCategoryId) {
-        const group = catalogGroups().find(item => String(item.category.id) === String(openCategoryId));
-        if (group) loadCatalogImages(group.products.map(product => product.id));
-      }
+      [...root.querySelectorAll('[data-menu-product]')].find(card => card.dataset.menuProduct === String(id))?.scrollIntoView({block:'center',behavior:'smooth'});
+      return;
+    }
+    if (action === 'toggle-category') {
+      syncDraft(document.getElementById('customerOrder'));
+      openCategoryId = String(event.target.closest('[data-category]')?.dataset.category || '');
+      applyMenuFilter();
       return;
     }
     if (action === 'edit-checkout') { reviewing = false; render(); return; }
@@ -572,7 +651,7 @@
     syncDraft(document.getElementById('customerOrder'));
     if (event.target.name === 'mode' || event.target.name === 'zoneId' || event.target.name === 'scheduledFor') { reviewing = false; render(); }
   });
-  document.addEventListener('input', event => { if (event.target.closest('#customerOrder') || event.target.form?.id === 'customerOrder') { syncDraft(document.getElementById('customerOrder')); reviewing = false; } });
+  document.addEventListener('input', event => { if (event.target.id === 'menuSearch') { menuSearch = event.target.value; openCategoryId = ''; applyMenuFilter(); return; } if (event.target.closest('#customerOrder') || event.target.form?.id === 'customerOrder') { syncDraft(document.getElementById('customerOrder')); reviewing = false; } });
   document.addEventListener('submit', event => {
     if (event.target.id !== 'customerOrder') return;
     event.preventDefault();
